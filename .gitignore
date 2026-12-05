@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+recordings/
+health-data/
+*.mp4
+*.webm
+*.log
+.DS_Store
