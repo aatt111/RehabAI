@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PoseFrame, ReliabilityEvaluator, MotionAnalyzer } from '../src/types';
-import { createPoseDetector } from '../src/pose';
 import { createMotionAnalyzer, createAngleCalculator } from '../src/motion';
 import { createReliabilityEvaluator } from '../src/reliability';
 import { createSessionRepository } from '../src/storage';
@@ -18,11 +17,7 @@ describe('public contracts and unavailable modules', () => {
     }
     expect(createAngleCalculator().calculate(frame, [11, 13, 15])).toBeNull();
   });
-  it('reports unavailable vision and storage explicitly', async () => {
-    const detector = createPoseDetector();
-    await expect(detector.initialize()).rejects.toThrow('尚未接入');
-    expect(detector.detect(document.createElement('video'), 0)).toBeNull();
-    detector.dispose();
+  it('reports unavailable storage explicitly', async () => {
     const repository = createSessionRepository();
     await expect(repository.list()).resolves.toEqual([]);
     await expect(repository.get('missing')).resolves.toBeNull();

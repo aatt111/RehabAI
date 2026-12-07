@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RehabAI · A 模块相机预览</title>
+</head>
+<body>
+  <main>
+    <h1>姿态识别预览</h1>
+    <p>面对镜头，确保双臂完全打开时双腕仍在画面内。</p>
+    <div class="controls">
+      <button id="start">开启摄像头</button>
+      <label>模型 <select id="model"><option value="full">Full</option><option value="lite">Lite</option></select></label>
+      <label><input type="checkbox" id="mirror" checked> 镜像画面</label>
+    </div>
+    <div id="stage" class="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="skeleton" aria-label="上肢骨架"></canvas>
+    </div>
+    <p id="status" role="status">摄像头待开启</p>
+    <p id="metrics">—</p>
+    <p id="checks">—</p>
+    <table>
+      <caption>关键点（原始画面坐标）</caption>
+      <thead><tr><th scope="col">部位</th><th scope="col">x</th><th scope="col">y</th><th scope="col">z</th><th scope="col">可见度</th></tr></thead>
+      <tbody id="points"></tbody>
+    </table>
+  </main>
+  <script type="module" src="./preview.ts"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+:root { font: 16px/1.45 system-ui, sans-serif; color-scheme: light dark; }
+body { margin: 0; }
+main { max-width: 58rem; margin: auto; padding: 1.25rem; }
+h1 { margin: 0; }
+.controls { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+button, select { font: inherit; padding: .35rem .6rem; }
+.stage { position: relative; width: 100%; max-width: 48rem; aspect-ratio: 4 / 3; background: #151b24; }
+.stage :is(video, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage video { object-fit: contain; }
+.stage.mirror :is(video, canvas) { transform: scaleX(-1); }
+table { width: min(100%, 32rem); border-collapse: collapse; font-variant-numeric: tabular-nums; }
+caption { text-align: left; font-weight: bold; margin-bottom: .5rem; }
+th, td { padding: .3rem .5rem; text-align: left; border-bottom: 1px solid #8887; }
+
+@media (max-width: 600px) {
+  main { padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); }
+  h1 { font-size: 1.5rem; }
+  .controls { gap: .65rem; }
+  button, select { min-height: 44px; }
+  #metrics, #checks { font-size: .875rem; }
+  table { width: 100%; font-size: .875rem; }
+  th, td { padding: .35rem .15rem; }
+  th { white-space: nowrap; }
+}

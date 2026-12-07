@@ -1,0 +1,5 @@
+{
+  "visionVersion": "0.10.32",
+  "modelVersion": "float16/1",
+  "models": ["full", "lite"]
+}
