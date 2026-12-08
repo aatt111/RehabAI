@@ -11,6 +11,12 @@ button, select { font: inherit; padding: .35rem .6rem; }
 table { width: min(100%, 32rem); border-collapse: collapse; font-variant-numeric: tabular-nums; }
 caption { text-align: left; font-weight: bold; margin-bottom: .5rem; }
 th, td { padding: .3rem .5rem; text-align: left; border-bottom: 1px solid #8887; }
+.reliability { margin: 1rem 0; padding: 1rem; border: 2px solid #888; border-radius: .5rem; }
+.reliability h2 { margin: 0; font-size: 1.15rem; }
+.reliability p { margin: .5rem 0 0; }
+.reliability[data-state="reliable"] { border-color: #198565; }
+.reliability[data-state="limited"] { border-color: #bc8514; }
+.reliability[data-state="invalid"] { border-color: #cb4654; }
 
 @media (max-width: 600px) {
   main { padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); }

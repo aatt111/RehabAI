@@ -1,7 +1,8 @@
 import { createPoseDetector, type PoseModel } from '..';
 import { openFrontCamera, stopCamera } from '../camera';
 import assets from '../asset-config.json';
-import type { PoseDetector, PoseFrame } from '../../types';
+import { createReliabilityEvaluator } from '../../reliability';
+import type { PoseDetector, PoseFrame, ReliabilityEvaluator, ReliabilityResult } from '../../types';
 import './preview.css';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -11,6 +12,9 @@ const stage = element('stage');
 const status = element('status');
 const metrics = element('metrics');
 const checks = element('checks');
+const reliabilityPanel = element('reliability');
+const reliabilityStatus = element('reliability-status');
+const reliabilityReasons = element('reliability-reasons');
 const start = element<HTMLButtonElement>('start');
 const mirror = element<HTMLInputElement>('mirror');
 const select = element<HTMLSelectElement>('model');
@@ -31,6 +35,7 @@ const rows = joints.map(([id, name]) => {
 
 interface Session {
   detector: PoseDetector;
+  evaluator: ReliabilityEvaluator;
   model: PoseModel;
   stream?: MediaStream;
   cancelFrame?: () => void;
@@ -47,6 +52,20 @@ interface Session {
 }
 
 let session: Session | undefined;
+
+const reliabilityLabels = { reliable: '可信', limited: '受限', invalid: '无效' } as const;
+let lastReliabilityText = '';
+function showReliability(result?: ReliabilityResult) {
+  const label = result ? `${reliabilityLabels[result.status]}（${result.status}）` : '等待有效推理帧';
+  const reasons = result ? result.reasons.join('；') || '必需关键点通过当前工程规则检查。' : '摄像头未运行或尚未输出新帧。';
+  // Evaluate every processed frame, but avoid repeating identical live-region announcements.
+  const text = `${label}|${reasons}`;
+  if (text === lastReliabilityText) return;
+  lastReliabilityText = text;
+  reliabilityPanel.dataset.state = result?.status ?? 'waiting';
+  reliabilityStatus.textContent = label;
+  reliabilityReasons.textContent = reasons;
+}
 
 function showPoints(frame?: PoseFrame) {
   for (const { id, columns } of rows) {
@@ -93,6 +112,8 @@ function stop(message = '摄像头已关闭') {
   video.pause();
   video.srcObject = null;
   current?.detector.dispose();
+  current?.evaluator.reset();
+  showReliability();
   draw();
   showPoints();
   start.textContent = '开启摄像头';
@@ -116,6 +137,8 @@ function processFrame(current: Session, now: number) {
   try {
     const frame = current.detector.detect(video, now);
     if (frame) {
+      // null means no new inference: skip it. Empty landmarks are a processed, invalid frame.
+      showReliability(current.evaluator.evaluate(frame));
       if (canvas.width !== frame.imageWidth || canvas.height !== frame.imageHeight) {
         canvas.width = frame.imageWidth;
         canvas.height = frame.imageHeight;
@@ -177,11 +200,13 @@ function cameraMessage(error: unknown) {
 async function open() {
   const model = select.value === 'lite' ? 'lite' : 'full';
   const current: Session = {
+    evaluator: createReliabilityEvaluator({ requiredLandmarkIndices: joints.map(([id]) => id) }),
     detector: createPoseDetector(model), model, refreshAt: 0, frames: 0, total: 0,
     withPose: 0, withoutPose: 0, wristLow: 0, recovered: 0, tracking: false,
     minWristDistance: Infinity, maxWristDistance: 0,
   };
   session = current;
+  showReliability();
   start.textContent = '关闭摄像头';
   select.disabled = true;
   metrics.textContent = `MediaPipe Tasks Vision ${assets.visionVersion} · ${model.toUpperCase()}`;
@@ -219,6 +244,7 @@ function applyMirror() {
 }
 
 showPoints();
+showReliability();
 applyMirror();
 mirror.addEventListener('change', applyMirror);
 start.addEventListener('click', () => { if (session) stop(); else void open(); });
