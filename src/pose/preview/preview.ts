@@ -2,7 +2,8 @@ import { createPoseDetector, type PoseModel } from '..';
 import { openFrontCamera, stopCamera } from '../camera';
 import assets from '../asset-config.json';
 import { createReliabilityEvaluator } from '../../reliability';
-import type { PoseDetector, PoseFrame, ReliabilityEvaluator, ReliabilityResult } from '../../types';
+import { createMotionAnalyzer, type MotionSide } from '../../motion';
+import type { MotionAnalyzer, MotionResult, PoseDetector, PoseFrame, ReliabilityEvaluator, ReliabilityResult } from '../../types';
 import './preview.css';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,6 +19,11 @@ const reliabilityReasons = element('reliability-reasons');
 const start = element<HTMLButtonElement>('start');
 const mirror = element<HTMLInputElement>('mirror');
 const select = element<HTMLSelectElement>('model');
+const motionSide = element<HTMLSelectElement>('motion-side');
+const motionStage = element('motion-stage');
+const motionAngle = element('motion-angle');
+const motionCount = element('motion-count');
+const motionNote = element('motion-note');
 const context = canvas.getContext('2d')!;
 
 const joints = [[11, '左肩'], [12, '右肩'], [13, '左肘'], [14, '右肘'],
@@ -36,6 +42,7 @@ const rows = joints.map(([id, name]) => {
 interface Session {
   detector: PoseDetector;
   evaluator: ReliabilityEvaluator;
+  analyzer: MotionAnalyzer;
   model: PoseModel;
   stream?: MediaStream;
   cancelFrame?: () => void;
@@ -52,6 +59,26 @@ interface Session {
 }
 
 let session: Session | undefined;
+
+const motionLabels = {
+  unknown: '等待起始姿势', ready: '准备', raising: '抬起中',
+  holding: '已到达目标区域', returning: '放下中',
+} as const;
+let lastMotionNote = '';
+function showMotion(result?: MotionResult, reliability?: ReliabilityResult) {
+  motionStage.textContent = result ? (result.valid ? motionLabels[result.stage] : '暂停分析') : '等待摄像头';
+  motionAngle.textContent = result?.angleDeg === null || result === undefined ? '—' : `${result.angleDeg.toFixed(0)}°`;
+  motionCount.textContent = result ? String(result.repCount) : '—';
+  const note = !result ? '开启摄像头后，将手臂放在身体旁，从起点侧抬至目标区域，再放回起点。'
+    : !result.valid ? `当前数据不可用于计数：${reliability?.reasons.join('；') || '关键点或时间数据不可用'}。回到起点后重新开始。`
+      : result.stage === 'unknown' ? '先将所选手臂放在身体旁，等待起始姿势确认。'
+        : result.stage === 'holding' ? '已到达目标区域，现在可以放回起点；无需保持。'
+          : '完成“起点 → 目标区域 → 起点”后计为一次。';
+  if (note !== lastMotionNote) {
+    lastMotionNote = note;
+    motionNote.textContent = note;
+  }
+}
 
 const reliabilityLabels = { reliable: '可信', limited: '受限', invalid: '无效' } as const;
 let lastReliabilityText = '';
@@ -113,11 +140,14 @@ function stop(message = '摄像头已关闭') {
   video.srcObject = null;
   current?.detector.dispose();
   current?.evaluator.reset();
+  current?.analyzer.reset();
   showReliability();
+  showMotion();
   draw();
   showPoints();
   start.textContent = '开启摄像头';
   select.disabled = false;
+  motionSide.disabled = false;
   status.textContent = message;
 }
 
@@ -138,7 +168,9 @@ function processFrame(current: Session, now: number) {
     const frame = current.detector.detect(video, now);
     if (frame) {
       // null means no new inference: skip it. Empty landmarks are a processed, invalid frame.
-      showReliability(current.evaluator.evaluate(frame));
+      const reliability = current.evaluator.evaluate(frame);
+      showReliability(reliability);
+      showMotion(current.analyzer.update(frame, reliability), reliability);
       if (canvas.width !== frame.imageWidth || canvas.height !== frame.imageHeight) {
         canvas.width = frame.imageWidth;
         canvas.height = frame.imageHeight;
@@ -199,16 +231,21 @@ function cameraMessage(error: unknown) {
 
 async function open() {
   const model = select.value === 'lite' ? 'lite' : 'full';
+  const side: MotionSide = motionSide.value === 'right' ? 'right' : 'left';
+  const indices = side === 'left' ? [11, 13, 15, 23] : [12, 14, 16, 24];
   const current: Session = {
-    evaluator: createReliabilityEvaluator({ requiredLandmarkIndices: joints.map(([id]) => id) }),
+    evaluator: createReliabilityEvaluator({ requiredLandmarkIndices: indices }),
+    analyzer: createMotionAnalyzer({ side }),
     detector: createPoseDetector(model), model, refreshAt: 0, frames: 0, total: 0,
     withPose: 0, withoutPose: 0, wristLow: 0, recovered: 0, tracking: false,
     minWristDistance: Infinity, maxWristDistance: 0,
   };
   session = current;
   showReliability();
+  showMotion();
   start.textContent = '关闭摄像头';
   select.disabled = true;
+  motionSide.disabled = true;
   metrics.textContent = `MediaPipe Tasks Vision ${assets.visionVersion} · ${model.toUpperCase()}`;
   checks.textContent = '—';
   try {
@@ -245,6 +282,7 @@ function applyMirror() {
 
 showPoints();
 showReliability();
+showMotion();
 applyMirror();
 mirror.addEventListener('change', applyMirror);
 start.addEventListener('click', () => { if (session) stop(); else void open(); });
