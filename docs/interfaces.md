@@ -24,7 +24,13 @@
 - 可信程度不是动作正确程度，更不是医学安全评价。工程阈值标注待验证。
 - 无数据角度和分数用 null，不以 0 或随机值替代。0 次仅指尚无有效计数；当前页面以“—”表达识别未接入。
 - 帧时间不使用 ISO；会话起止不用帧毫秒。模型或设备重启必须重建时间基准并重置状态机。
-- PoseDetector.initialize 和 SessionRepository.save 当前明确拒绝。集成者必须处理错误，不能显示成功。
+- PoseDetector.initialize 已接入模型加载，资源缺失时会拒绝；SessionRepository.save 仍为占位并明确拒绝。集成者必须处理错误，不能显示成功。
 - 固定模拟数据 source=demo，真实推理未实现时不得显示 live/reliable 成功状态。
 
 V0.1 无 HTTP API、数据库或后端接口。未来接口变更须说明影响并同步测试；不预设医学阈值。
+
+## 摄像头预览联调
+
+`createReliabilityEvaluator({ requiredLandmarkIndices })` 或直接传入索引数组以配置必需点。省略索引会返回 invalid，不能默认为所有练习通用。预览显式检查 11、12、13、14、15、16、23、24，与正式练习配置分开。
+
+PoseDetector.detect 返回 null 表示没有新推理帧：预览跳过评价和统计，保留上一结果；空 landmarks 表示实际处理的无人帧：必须评价为 invalid。关闭／异常／离开页面清空显示，每次开启创建独立评价器，恢复后按 E 规则重新确认连续性。阈值待验证，score 仍为 null。

@@ -19,6 +19,12 @@
       <canvas id="skeleton" aria-label="上肢骨架"></canvas>
     </div>
     <p id="status" role="status">摄像头待开启</p>
+    <section id="reliability" class="reliability" data-state="waiting" aria-label="视觉可信评价">
+      <h2>视觉可信评价：<span id="reliability-status">等待有效推理帧</span></h2>
+      <p id="reliability-reasons" role="status">摄像头未运行或尚未输出新帧。</p>
+      <p>分数：未校准 · 工程阈值待真机验证</p>
+      <p>检查双肩、双肘、双腕和双髋。仅评价视觉数据可信程度，不代表动作正确或医学安全。</p>
+    </section>
     <p id="metrics">—</p>
     <p id="checks">—</p>
     <table>
