@@ -12,6 +12,7 @@
     <div class="controls">
       <button id="start">开启摄像头</button>
       <label>模型 <select id="model"><option value="full">Full</option><option value="lite">Lite</option></select></label>
+      <label>侧平举手臂 <select id="motion-side"><option value="left">左臂</option><option value="right">右臂</option></select></label>
       <label><input type="checkbox" id="mirror" checked> 镜像画面</label>
     </div>
     <div id="stage" class="stage">
@@ -23,7 +24,17 @@
       <h2>视觉可信评价：<span id="reliability-status">等待有效推理帧</span></h2>
       <p id="reliability-reasons" role="status">摄像头未运行或尚未输出新帧。</p>
       <p>分数：未校准 · 工程阈值待真机验证</p>
-      <p>检查双肩、双肘、双腕和双髋。仅评价视觉数据可信程度，不代表动作正确或医学安全。</p>
+      <p>检查所选侧的肩、肘、腕和髋。仅评价视觉数据可信程度，不代表动作正确或医学安全。</p>
+    </section>
+    <section class="motion" aria-label="侧平举动作分析">
+      <h2>单侧手臂侧平举 · 工程演示</h2>
+      <div class="motion-values">
+        <div><span>当前阶段</span><strong id="motion-stage">等待摄像头</strong></div>
+        <div><span>肩部角度</span><strong id="motion-angle">—</strong></div>
+        <div><span>完成次数</span><strong id="motion-count">—</strong></div>
+      </div>
+      <p id="motion-note" role="status">开启摄像头后，将手臂放在身体旁，从起点侧抬至目标区域，再放回起点。</p>
+      <p>仅为工程参数演示；次数不代表动作标准或医学安全。</p>
     </section>
     <p id="metrics">—</p>
     <p id="checks">—</p>
