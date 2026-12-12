@@ -1,24 +1,44 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../src/App';
 
-describe('page navigation', () => {
-  it('navigates home → exercises → session without fabricating a session', () => {
+describe('five page navigation', () => {
+  beforeEach(() => localStorage.removeItem('rehabai.sessions.v1'));
+
+  it('shows the clickable path from home to a real camera session', async () => {
     render(<MemoryRouter><App /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('link', { name: '开始练习' }));
-    fireEvent.click(screen.getByRole('link', { name: '查看练习框架' }));
-    expect(screen.getByLabelText('摄像头占位区域')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
-    expect(screen.getByText(/暂无法开始/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '结束练习' }));
-    expect(screen.getByText(/未生成或保存报告/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /开始练习/ }).getAttribute('href')).toBe('/exercises');
+    expect(document.querySelector('a[href="/session/sample-arm"]')).toBeTruthy();
+    expect(screen.getByRole('link', { name: '实时练习' }).getAttribute('href')).toBe('/session/sample-arm');
   });
+
   it.each([
-    ['/history', '历史记录'], ['/report/demo-session', '练习报告 · 模拟演示'],
-    ['/report/missing', '练习报告'], ['/session/missing', '练习不存在'], ['/missing', '页面不存在'],
-  ])('renders %s', (path, heading) => {
+    ['/', '让每一次练习都有清晰的记录。'],
+    ['/exercises', '练习项目'],
+    ['/session/sample-arm', '单侧手臂侧平举'],
+    ['/reports', '练习报告'],
+    ['/history', '个人记录'],
+  ])('renders %s', async (path, heading) => {
     render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
-    expect(screen.getByRole('heading', { name: heading, level: 1 })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('heading', { name: heading, level: 1 })).toBeTruthy());
+  });
+
+  it('shows a useful empty state for a report that is not stored', async () => {
+    render(<MemoryRouter initialEntries={['/report/missing']}><App /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: '没有找到这条记录' })).toBeTruthy());
+  });
+
+  it('never presents the fixed demo report as a real saved session', async () => {
+    render(<MemoryRouter initialEntries={['/report/demo-session']}><App /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: '没有找到这条记录' })).toBeTruthy());
+  });
+
+  it('keeps unknown routes and exercise IDs recoverable', () => {
+    const { unmount } = render(<MemoryRouter initialEntries={['/session/missing']}><App /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name: '练习不存在' })).toBeTruthy();
+    unmount();
+    render(<MemoryRouter initialEntries={['/missing']}><App /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name: '页面不存在' })).toBeTruthy();
   });
 });
