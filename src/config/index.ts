@@ -1,12 +1,20 @@
 import type { ExerciseConfig } from '../types';
 
-export const exercises: ExerciseConfig[] = [{
-  id: 'sample-arm', name: '上肢动作 · 工程示例',
-  description: '仅用于导航与接口联调，尚未审核，不提供正式练习指导。',
-  requiredLandmarkIndices: [11, 13, 15], reviewStatus: 'pending',
-}];
+export const bilateralRaise: ExerciseConfig = {
+  id: 'bilateral-raise', name: '双臂侧平举',
+  description: '双臂从身体两侧一起抬起，同时到达目标区，再一起放回起点，计为一次。',
+  requiredLandmarkIndices: [11, 12, 13, 14, 15, 16, 23, 24], reviewStatus: 'pending',
+};
+export const exercises: ExerciseConfig[] = [bilateralRaise];
+export const practicePath = `/session/${bilateralRaise.id}`;
+export const legacyArmId = 'sample-arm';
+
+export function exerciseName(id: string) {
+  if (id === legacyArmId) return '单侧手臂侧平举';
+  return exercises.find(exercise => exercise.id === id)?.name ?? '练习记录';
+}
 
 export const technicalConfig = {
   countLimitedFrames: false,
-  poseIntegration: 'not-connected',
+  poseIntegration: 'connected',
 } as const;
