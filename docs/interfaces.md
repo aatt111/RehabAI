@@ -24,7 +24,7 @@
 - 可信程度不是动作正确程度，更不是医学安全评价。工程阈值标注待验证。
 - 无数据角度和分数用 null，不以 0 或随机值替代。0 次仅指尚无有效计数；当前页面以“—”表达识别未接入。
 - 帧时间不使用 ISO；会话起止不用帧毫秒。模型或设备重启必须重建时间基准并重置状态机。
-- PoseDetector.initialize 已接入模型加载，资源缺失时会拒绝；SessionRepository.save 仍为占位并明确拒绝。集成者必须处理错误，不能显示成功。
+- PoseDetector.initialize 已接入模型加载，资源缺失时会拒绝；SessionRepository 使用浏览器 localStorage 保存真实 live 会话，并拒绝保存 demo 数据。存储受当前浏览器/设备限制，不能显示为云端同步。
 - 固定模拟数据 source=demo，真实推理未实现时不得显示 live/reliable 成功状态。
 
 V0.1 无 HTTP API、数据库或后端接口。未来接口变更须说明影响并同步测试；不预设医学阈值。

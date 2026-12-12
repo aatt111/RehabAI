@@ -1,7 +1,34 @@
-import type { SessionRepository } from '../types';
+import type { SessionRepository, SessionSummary } from '../types';
+
+const key = 'rehabai.sessions.v1';
+
+function read(): SessionSummary[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (!Array.isArray(value)) return [];
+    return value.filter((item): item is SessionSummary => typeof item === 'object' && item !== null &&
+      typeof item.id === 'string' && typeof item.exerciseId === 'string' &&
+      typeof item.startedAt === 'string' && typeof item.endedAt === 'string' &&
+      typeof item.durationMs === 'number' && typeof item.validRepCount === 'number' &&
+      typeof item.unevaluableRepCount === 'number' &&
+      (item.reliableFrameRatio === null || typeof item.reliableFrameRatio === 'number') &&
+      (item.source === 'live' || item.source === 'demo'));
+  } catch {
+    return [];
+  }
+}
 
 export const createSessionRepository = (): SessionRepository => ({
-  async save() { throw new Error('正式存储尚未接入'); },
-  async list() { return []; },
-  async get() { return null; },
+  async save(summary) {
+    if (summary.source !== 'live') throw new Error('演示数据不会保存到真实练习历史');
+    const sessions = read().filter(item => item.id !== summary.id);
+    sessions.unshift(summary);
+    localStorage.setItem(key, JSON.stringify(sessions));
+  },
+  async list() {
+    return read().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  },
+  async get(id) {
+    return read().find(item => item.id === id) ?? null;
+  },
 });
