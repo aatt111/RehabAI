@@ -57,83 +57,168 @@ export function createAngleCalculator(minVectorPx = defaults.minVectorPx): Angle
   };
 }
 
-export function createMotionAnalyzer(overrides: Partial<SideRaiseOptions> = {}): MotionAnalyzer {
-  const options = { ...defaults, ...overrides };
+type JointIndices = [number, number, number];
+const shoulders: Record<MotionSide, JointIndices> = { left: [11, 13, 23], right: [12, 14, 24] };
+
+export interface BilateralResult extends MotionResult {
+  leftAngleDeg: number | null;
+  rightAngleDeg: number | null;
+  waitingFor: MotionSide | null;
+  outOfSync: boolean;
+}
+
+function smooth(samples: number[], angle: number, size: number) {
+  samples.push(angle);
+  if (samples.length > size) samples.shift();
+  const sorted = [...samples].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function nextStage(stage: MotionStage, angle: number, options: SideRaiseOptions): MotionStage | undefined {
+  switch (stage) {
+    case 'unknown': return angle <= options.readyMaxDeg ? 'ready' : undefined;
+    case 'ready': return angle >= options.departMinDeg ? 'raising' : undefined;
+    case 'raising':
+      if (angle >= options.targetEnterDeg) return 'holding';
+      if (angle <= options.readyMaxDeg) return 'ready';
+      break;
+    case 'holding': return angle <= options.targetExitDeg ? 'returning' : undefined;
+    case 'returning':
+      if (angle <= options.readyMaxDeg) return 'ready';
+      if (angle >= options.targetEnterDeg) return 'holding';
+      break;
+  }
+}
+
+// Both shoulders share one cycle. Never combine two independent rep counts.
+function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
   if (!validOptions(options)) throw new Error('Invalid side raise engineering parameters');
-  const indices: [number, number, number] = options.side === 'left' ? [11, 13, 23] : [12, 14, 24];
+  const sides: MotionSide[] = maxLagMs === undefined ? [options.side] : ['left', 'right'];
   const calculator = createAngleCalculator(options.minVectorPx);
+  const samples = sides.map((): number[] => []);
   let stage: MotionStage = 'unknown';
   let repCount = 0;
   let lastTimestamp: number | undefined;
-  let samples: number[] = [];
   let candidate: MotionStage | undefined;
   let candidateFrames = 0;
+  let mismatchSince: number | undefined;
+  let waitingFor: MotionSide | null = null;
+  let outOfSync = false;
 
-  const clearCycle = () => {
+  function clearCycle(laggingSide: MotionSide | null = null) {
     stage = 'unknown';
-    samples = [];
+    samples.forEach(history => { history.length = 0; });
     candidate = undefined;
     candidateFrames = 0;
-  };
-  const output = (angleDeg: number | null, valid: boolean): MotionResult =>
-    ({ stage, repCount, angleDeg, valid });
-  const confirm = (next: MotionStage | undefined) => {
+    mismatchSince = undefined;
+    waitingFor = laggingSide;
+    outOfSync = laggingSide !== null;
+  }
+
+  function confirm(next: MotionStage | undefined) {
     if (!next) { candidate = undefined; candidateFrames = 0; return; }
     candidateFrames = candidate === next ? candidateFrames + 1 : 1;
     candidate = next;
     if (candidateFrames < options.confirmationFrames) return;
     if (stage === 'returning' && next === 'ready') repCount++;
     stage = next;
+    waitingFor = null;
+    outOfSync = false;
     candidate = undefined;
     candidateFrames = 0;
-  };
+  }
+
+  function advance(angles: number[], time: number) {
+    const first = nextStage(stage, angles[0], options);
+    const second = sides.length === 2 ? nextStage(stage, angles[1], options) : first;
+    // The first matching frame must arrive within the tolerance, even at low frame rates.
+    if (maxLagMs !== undefined && mismatchSince !== undefined && time - mismatchSince > maxLagMs) {
+      clearCycle(waitingFor);
+      return;
+    }
+    if (outOfSync) {
+      // Retain the delayed side in the feedback until both arms settle at the start.
+      confirm(first === 'ready' && second === 'ready' ? 'ready' : undefined);
+      return;
+    }
+    if (first !== second) {
+      if (stage !== 'unknown') mismatchSince ??= time;
+      const lifting = stage === 'ready' || stage === 'raising';
+      const leftBehind = lifting ? angles[0] < angles[1] : angles[0] > angles[1];
+      waitingFor = leftBehind ? 'left' : 'right';
+      confirm(undefined);
+      return;
+    }
+    mismatchSince = undefined;
+    waitingFor = null;
+    confirm(first);
+  }
+
+  function result(angles: number[] | null) {
+    return { stage, repCount, valid: angles !== null, angles, waitingFor, outOfSync };
+  }
 
   return {
     update(frame: PoseFrame | null, reliability: ReliabilityResult) {
       if (!frame || reliability.status !== 'reliable') {
         clearCycle();
-        return output(null, false);
+        return result(null);
       }
       const time = frame.timestampMs;
       if (!Number.isFinite(time) || time < 0 ||
           (lastTimestamp !== undefined && (time <= lastTimestamp || time - lastTimestamp > options.maxGapMs))) {
         clearCycle();
         lastTimestamp = Number.isFinite(time) && time >= 0 ? time : undefined;
-        return output(null, false);
+        return result(null);
       }
       lastTimestamp = time;
-      const angle = calculator.calculate(frame, indices);
-      if (angle === null) {
-        clearCycle();
-        return output(null, false);
+      const angles: number[] = [];
+      for (const [i, side] of sides.entries()) {
+        const angle = calculator.calculate(frame, shoulders[side]);
+        if (angle === null) {
+          clearCycle();
+          return result(null);
+        }
+        angles.push(smooth(samples[i], angle, options.smoothingWindow));
       }
-      samples.push(angle);
-      if (samples.length > options.smoothingWindow) samples.shift();
-      const ordered = [...samples].sort((a, b) => a - b);
-      const middle = Math.floor(ordered.length / 2);
-      const smoothed = ordered.length % 2 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2;
-
-      let next: MotionStage | undefined;
-      switch (stage) {
-        case 'unknown': if (smoothed <= options.readyMaxDeg) next = 'ready'; break;
-        case 'ready': if (smoothed >= options.departMinDeg) next = 'raising'; break;
-        case 'raising':
-          if (smoothed >= options.targetEnterDeg) next = 'holding';
-          else if (smoothed <= options.readyMaxDeg) next = 'ready';
-          break;
-        case 'holding': if (smoothed <= options.targetExitDeg) next = 'returning'; break;
-        case 'returning':
-          if (smoothed <= options.readyMaxDeg) next = 'ready';
-          else if (smoothed >= options.targetEnterDeg) next = 'holding';
-          break;
-      }
-      confirm(next);
-      return output(smoothed, true);
+      advance(angles, time);
+      return result(angles);
     },
     reset() {
       clearCycle();
       repCount = 0;
       lastTimestamp = undefined;
     },
+  };
+}
+
+export function createMotionAnalyzer(overrides: Partial<SideRaiseOptions> = {}): MotionAnalyzer {
+  const tracker = createRaiseTracker({ ...defaults, ...overrides });
+  return {
+    update(frame, reliability) {
+      const { stage, repCount, valid, angles } = tracker.update(frame, reliability);
+      return { stage, repCount, valid, angleDeg: angles?.[0] ?? null };
+    },
+    reset: tracker.reset,
+  };
+}
+
+type BilateralOptions = Omit<SideRaiseOptions, 'side'> & { maxLagMs: number };
+
+export function createBilateralAnalyzer(overrides: Partial<BilateralOptions> = {}) {
+  // Provisional timing tolerance for ordinary left/right camera and movement differences.
+  const { maxLagMs = 600, ...options } = overrides;
+  if (!Number.isFinite(maxLagMs) || maxLagMs < 0) throw new Error('Invalid bilateral timing tolerance');
+  const tracker = createRaiseTracker({ ...defaults, ...options }, maxLagMs);
+  return {
+    update(frame: PoseFrame | null, reliability: ReliabilityResult): BilateralResult {
+      const { angles, ...result } = tracker.update(frame, reliability);
+      return {
+        ...result, angleDeg: null,
+        leftAngleDeg: angles?.[0] ?? null, rightAngleDeg: angles?.[1] ?? null,
+      };
+    },
+    reset: tracker.reset,
   };
 }

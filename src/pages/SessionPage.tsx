@@ -1,233 +1,192 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { createReliabilityEvaluator } from '../reliability';
-import { createMotionAnalyzer, type MotionSide } from '../motion';
-import { createPoseDetector, type PoseModel } from '../pose';
-import { openFrontCamera, stopCamera } from '../pose/camera';
-import { observeArm } from '../pose/preview/observations';
-import { exercises } from '../config';
-import { createSessionRepository } from '../storage';
-import type { MotionAnalyzer, MotionResult, PoseDetector, PoseFrame, ReliabilityEvaluator, ReliabilityResult, SessionSummary } from '../types';
+import CameraGuide from '../components/CameraGuide';
+import { bilateralRaise, exercises, legacyArmId } from '../config';
+import type { BilateralResult } from '../motion';
+import type { PoseModel } from '../pose';
+import { usePracticeSession } from '../session/usePracticeSession';
+import type { ExerciseConfig, MotionStage, ReliabilityResult } from '../types';
+import './session.css';
 
-interface LiveSession {
-  detector: PoseDetector;
-  evaluator: ReliabilityEvaluator;
-  analyzer: MotionAnalyzer;
-  side: MotionSide;
-  model: PoseModel;
-  stream?: MediaStream;
-  video?: HTMLVideoElement;
-  cancelFrame?: () => void;
-  startedAt: string;
-  startedMs: number;
-  frames: number;
-  reliableFrames: number;
-  interruptedCycles: number;
-  lastStage: MotionResult['stage'];
-  hasInterruptedCycle: boolean;
-  disposed: boolean;
-  mirror: boolean;
-}
-
-const labels: Record<MotionResult['stage'], string> = {
-  ready: '准备就绪', raising: '抬起中', holding: '已到目标区域', returning: '放下中', unknown: '等待起始姿势',
+const phaseLabels: Record<MotionStage, string> = {
+  unknown: '等待起点', ready: '准备就绪', raising: '抬起中', holding: '到达目标', returning: '放下中',
 };
-const qualityLabels: Record<ReliabilityResult['status'], string> = { reliable: '画面关键点可信', limited: '画面质量受限', invalid: '暂不可识别' };
-const links: Array<[number, number]> = [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [11, 23], [12, 24], [23, 24]];
+const phaseHints: Record<MotionStage, string> = {
+  unknown: '双臂放在身体两侧，等待确认起点',
+  ready: '起点已确认，双臂一起向两侧抬起',
+  raising: '双臂正在抬起，保持两只手腕入画',
+  holding: '双臂已到目标区，可以一起放下',
+  returning: '双臂都回到身体两侧后计一次',
+};
 
-function paint(canvas: HTMLCanvasElement, frame: PoseFrame | null, mirror: boolean) {
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  if (frame && (canvas.width !== frame.imageWidth || canvas.height !== frame.imageHeight)) {
-    canvas.width = frame.imageWidth;
-    canvas.height = frame.imageHeight;
+function motionHint(motion: BilateralResult) {
+  if (!motion.valid) return '双臂回到起点，等待重新识别';
+  if (!motion.waitingFor) return phaseHints[motion.stage];
+  const arm = motion.waitingFor === 'left' ? '左臂' : '右臂';
+  if (motion.outOfSync) return arm + '未同步，本轮不计。请双臂回到起点';
+  switch (motion.stage) {
+    case 'ready': return arm + '还未抬起';
+    case 'raising': return arm + '还未到达目标区';
+    case 'holding': return arm + '还未放下';
+    default: return arm + '还未回到起点';
   }
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  if (!frame?.landmarks.length) return;
-  context.save();
-  if (mirror) { context.translate(canvas.width, 0); context.scale(-1, 1); }
-  context.lineWidth = Math.max(3, canvas.width / 280);
-  context.lineCap = 'round';
-  context.strokeStyle = '#62e3c2';
-  for (const [from, to] of links) {
-    const a = frame.landmarks[from]; const b = frame.landmarks[to];
-    if ((a?.visibility ?? 0) < .35 || (b?.visibility ?? 0) < .35) continue;
-    context.beginPath(); context.moveTo(a.x * canvas.width, a.y * canvas.height); context.lineTo(b.x * canvas.width, b.y * canvas.height); context.stroke();
-  }
-  for (const index of [11, 12, 13, 14, 15, 16, 23, 24]) {
-    const point = frame.landmarks[index];
-    if ((point?.visibility ?? 0) < .35) continue;
-    context.beginPath(); context.arc(point.x * canvas.width, point.y * canvas.height, Math.max(5, canvas.width / 180), 0, Math.PI * 2); context.fillStyle = index % 2 ? '#5be6c0' : '#ffb87d'; context.fill();
-  }
-  context.restore();
 }
 
-function failureMessage(error: unknown) {
-  if (!(error instanceof Error)) return '启动失败，请检查摄像头和模型资源。';
-  if (error.name === 'NotAllowedError') return '摄像头权限被拒绝。请在浏览器设置中允许本页面访问摄像头。';
-  if (error.name === 'NotFoundError') return '没有检测到摄像头设备。';
-  if (error.name === 'NotReadableError') return '摄像头正被其他应用占用，或设备暂时无法读取。';
-  return error.message;
+function degrees(value?: number | null) {
+  return value == null ? '—' : Math.round(value) + '°';
+}
+const qualityLabels = { reliable: '识别可信', limited: '识别受限', invalid: '未识别' };
+const jointNames = new Map([
+  [11, '左肩'], [12, '右肩'], [13, '左肘'], [14, '右肘'],
+  [15, '左手腕'], [16, '右手腕'], [23, '左髋'], [24, '右髋'],
+]);
+
+function trackingHint(quality: ReliabilityResult) {
+  const reason = quality.reasons[0] ?? '';
+  if (/恢复|间隔|尺寸|跳变/.test(reason)) return '画面暂时不稳，请回到起点等待识别';
+  const point = Number(reason.match(/关键点 (\d+)/)?.[1]);
+  const joint = jointNames.get(point);
+  return joint ? `请让${joint}清晰入画，再回到起点` : '请让双臂和髋部完整入画';
+}
+
+function clock(seconds: number) {
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function Practice({ exercise }: { exercise: ExerciseConfig }) {
+  const navigate = useNavigate();
+  const [model, setModel] = useState<PoseModel>('full');
+  const [mirror, setMirror] = useState(true);
+  const details = useRef<HTMLDialogElement>(null);
+  const {
+    videoRef, canvasRef, mode, reading, message, seconds, count, start, pause, finish: saveSession,
+  } = usePracticeSession(exercise, model);
+  const { reliability, motion, observations } = reading ?? {};
+  const paused = mode === 'paused';
+  const opening = mode === 'opening';
+  const running = mode === 'running';
+  const idle = mode === 'idle';
+  const saving = mode === 'saving';
+
+  useLayoutEffect(() => {
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, []);
+
+  const status = paused ? '已暂停' : opening ? '连接中' : saving ? '保存中' : idle ? '待开启'
+    : reliability ? qualityLabels[reliability.status] : '识别中';
+  const phase = motion?.valid
+    ? motion.waitingFor && !motion.outOfSync ? '等待同步' : phaseLabels[motion.stage]
+    : motion ? '计数暂停' : status;
+  function feedback() {
+    if (saving) return '正在保存练习记录…';
+    if (message) return message;
+    if (paused) return '已保留次数，继续时请先回到起点';
+    if (idle) return '正对镜头，双臂展开时手腕要入画';
+    if (!reading) return '等待识别，请保持上半身入画';
+    if (reading.reliability.status !== 'reliable') return trackingHint(reading.reliability);
+    return motionHint(reading.motion);
+  }
+
+  function leave() {
+    if (saving) return;
+    if (idle || window.confirm('离开将丢弃本次练习。要保存记录，请取消并点击“结束练习”。')) {
+      navigate('/exercises');
+    }
+  }
+
+  async function finish() {
+    const id = await saveSession();
+    if (id) navigate(`/report/${id}`);
+  }
+
+  return <section className="practice" data-mode={mode}>
+    <div className="practice-header">
+      <button className="practice-back" aria-label="返回练习项目" disabled={saving} onClick={leave}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <h1>{exercise.name}</h1>
+      <span className="practice-clock" role="timer" aria-label="练习时长">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="8"/><path d="M10 2h4m-2 0v3m6 2 2-2m-8 5v4l3 1"/></svg>
+        {clock(seconds)}
+      </span>
+    </div>
+
+    <div className={`practice-view${mirror ? ' mirrored' : ''}`}>
+      <video ref={videoRef} playsInline muted aria-label="摄像头实时画面" />
+      <canvas ref={canvasRef} aria-label="人体骨架叠加层" />
+      {!running && <div className="practice-cover">
+        {idle ? <CameraGuide />
+          : <strong>{paused ? '练习已暂停' : opening ? '正在开启摄像头…' : '正在保存…'}</strong>}
+      </div>}
+      <div className="practice-overlay">
+        <span className="practice-quality" data-state={reliability?.status}><i />{status}</span>
+        <button className="practice-mirror" aria-pressed={mirror} onClick={() => setMirror(!mirror)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8 6v12H2L8 6Zm8 0v12h6L16 6Z"/></svg>
+          镜像{mirror ? '开' : '关'}
+        </button>
+      </div>
+      <span className="practice-arm">双臂 · {model === 'lite' ? '轻量' : '完整'}模型</span>
+    </div>
+
+    <div className="practice-panel">
+      {idle ? <fieldset className="practice-options">
+        <legend>识别模型</legend>
+        <div>{(['full', 'lite'] as const).map(value =>
+          <button key={value} aria-pressed={model === value} onClick={() => setModel(value)}>
+            {value === 'full' ? '完整 · Full' : '轻量 · Lite'}
+          </button>)}</div>
+      </fieldset> : <dl className="practice-values">
+        <div><dt>有效次数</dt><dd>{String(count).padStart(2, '0')}</dd></div>
+        <div><dt>当前阶段</dt><dd>{phase}</dd></div>
+        <div><dt>左肩角度</dt><dd>{degrees(motion?.leftAngleDeg)}</dd></div>
+        <div><dt>右肩角度</dt><dd>{degrees(motion?.rightAngleDeg)}</dd></div>
+      </dl>}
+
+      <button className="practice-feedback" data-alert={Boolean((message && !opening) || (motion && (!motion.valid || motion.outOfSync)))}
+        aria-haspopup="dialog" onClick={() => details.current?.showModal()}>
+        <span role="status">{feedback()}</span>
+        <svg viewBox="0 0 24 24" aria-label="识别说明"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
+      </button>
+      <div className="practice-actions">
+        {idle && <button onClick={start}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg>
+          开启摄像头并开始
+        </button>}
+        {opening && <button onClick={() => pause()}>取消连接</button>}
+        {(running || paused) && <>
+          <button onClick={paused ? start : () => pause()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paused ? 'M7 4v16l13-8Z' : 'M8 5v14M16 5v14'}/></svg>
+            {paused ? '继续练习' : '暂停'}
+          </button>
+          <button className="practice-end" onClick={finish}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            结束练习
+          </button>
+        </>}
+        {saving && <button disabled>正在保存…</button>}
+      </div>
+      <small className="practice-note">{idle ? '演示练习 · 画面在本机处理，动作参数待验证' : '结束后生成本地报告 · 可信状态仅表示画面质量'}</small>
+    </div>
+
+    <dialog ref={details} className="practice-details" aria-labelledby="practice-title">
+      <h2 id="practice-title">识别与计数</h2>
+      <p>{exercise.description}最高点无需保持。只抬一侧或左右轮流抬不计数。</p>
+      <p>左右按你自己的身体区分，镜像只影响画面。两边的肩、肘、腕和髋都需要入画。</p>
+      <p>两侧不同步或画面受限时，本轮中断。已完成次数保留，双臂回到起点后再开始。</p>
+      {observations && observations.length > 0 && <section>
+        <h3>画面位置观察</h3>
+        {observations.map(text => <p key={text}>{text}</p>)}
+        <p>正值表示画面中较高，负值表示较低。</p>
+      </section>}
+      <p>识别参数待验证，计数和画面位置仅供参考，无法判断动作是否标准。</p>
+      <form method="dialog"><button>知道了</button></form>
+    </dialog>
+  </section>;
 }
 
 export default function SessionPage() {
   const { exerciseId } = useParams();
-  const navigate = useNavigate();
-  const exercise = exercises.find(item => item.id === exerciseId);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const sessionRef = useRef<LiveSession | null>(null);
-  const processRef = useRef<(live: LiveSession, now: number) => void>(() => undefined);
-  const [running, setRunning] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [side, setSide] = useState<MotionSide>('left');
-  const [model, setModel] = useState<PoseModel>('full');
-  const [mirror, setMirror] = useState(true);
-  const [status, setStatus] = useState('摄像头尚未开启');
-  const [reliability, setReliability] = useState<ReliabilityResult | null>(null);
-  const [motion, setMotion] = useState<MotionResult | null>(null);
-  const [observation, setObservation] = useState<string[] | null>(null);
-
-  const dispose = useCallback((message: string) => {
-    const live = sessionRef.current;
-    sessionRef.current = null;
-    if (live) {
-      live.disposed = true;
-      live.cancelFrame?.();
-      stopCamera(live.stream);
-      live.video?.pause();
-      if (live.video) live.video.srcObject = null;
-      live.detector.dispose(); live.evaluator.reset(); live.analyzer.reset();
-    }
-    setRunning(false); setBusy(false); setStatus(message);
-  }, []);
-
-  useEffect(() => {
-    processRef.current = (live, now) => {
-    if (sessionRef.current !== live || live.disposed || !live.video) return;
-    try {
-      const frame = live.detector.detect(live.video, now);
-      if (frame) {
-        if (stageRef.current) stageRef.current.style.aspectRatio = `${frame.imageWidth} / ${frame.imageHeight}`;
-        live.frames++;
-        const quality = live.evaluator.evaluate(frame);
-        if (quality.status === 'reliable') live.reliableFrames++;
-        const priorStage = live.lastStage;
-        const result = live.analyzer.update(frame, quality);
-        if (quality.status !== 'reliable' && ['raising', 'holding', 'returning'].includes(priorStage) && !live.hasInterruptedCycle) {
-          live.interruptedCycles++; live.hasInterruptedCycle = true;
-        }
-        if (result.valid && result.stage === 'ready') live.hasInterruptedCycle = false;
-        live.lastStage = result.stage;
-        setReliability(quality); setMotion(result);
-        setObservation(observeArm(frame, quality, live.side));
-        if (canvasRef.current) paint(canvasRef.current, frame, live.mirror);
-        if (frame.landmarks.length !== 33) setStatus('没有检测到完整人体姿态，请调整距离和站位。');
-        else if (quality.status === 'reliable') setStatus('正在识别 · 肩、肘、手腕和髋部已追踪');
-      }
-      const video = live.video;
-      if ('requestVideoFrameCallback' in video) {
-        const id = video.requestVideoFrameCallback((_time, metadata) => processRef.current(live, metadata?.mediaTime ? metadata.mediaTime * 1000 : performance.now()));
-        live.cancelFrame = () => video.cancelVideoFrameCallback(id);
-      } else {
-        const id = requestAnimationFrame(time => processRef.current(live, time));
-        live.cancelFrame = () => cancelAnimationFrame(id);
-      }
-    } catch (error) {
-      console.error(error);
-      dispose('识别中断。结束当前会话后可重新开始。');
-    }
-    };
-  }, [dispose]);
-
-  const start = async () => {
-    if (!exercise || busy || running) return;
-    setBusy(true); setStatus('等待摄像头权限…'); setReliability(null); setMotion(null); setObservation(null);
-    const indices = side === 'left' ? [11, 13, 15, 23] : [12, 14, 16, 24];
-    const live: LiveSession = {
-      detector: createPoseDetector(model), evaluator: createReliabilityEvaluator({ requiredLandmarkIndices: indices }),
-      analyzer: createMotionAnalyzer({ side }), side, model, startedAt: new Date().toISOString(), startedMs: performance.now(),
-      frames: 0, reliableFrames: 0, interruptedCycles: 0, lastStage: 'unknown', hasInterruptedCycle: false, disposed: false, mirror,
-    };
-    sessionRef.current = live;
-    try {
-      const stream = await openFrontCamera();
-      if (sessionRef.current !== live) { stopCamera(stream); return; }
-      live.stream = stream;
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-        if (sessionRef.current === live) dispose('摄像头连接已断开。请检查权限或设备状态。');
-      }, { once: true });
-      const video = videoRef.current;
-      if (!video) throw new Error('视频预览尚未准备好，请刷新页面后重试。');
-      live.video = video; video.srcObject = stream; await video.play();
-      if (sessionRef.current !== live) return;
-      setStatus('正在加载姿态识别模型…'); await live.detector.initialize();
-      if (sessionRef.current !== live) return;
-      setRunning(true); setBusy(false); setStatus('模型已就绪，等待识别第一帧。');
-      processRef.current(live, performance.now());
-    } catch (error) {
-      console.error(error);
-      if (sessionRef.current === live) dispose(failureMessage(error));
-    }
-  };
-
-  const finish = async () => {
-    const live = sessionRef.current;
-    if (!live || busy || !exercise) return;
-    setBusy(true);
-    const finalCount = motion?.repCount ?? 0;
-    const summary: SessionSummary = {
-      id: crypto.randomUUID(), exerciseId: exercise.id, startedAt: live.startedAt, endedAt: new Date().toISOString(),
-      durationMs: Math.max(0, Math.round(performance.now() - live.startedMs)), validRepCount: finalCount,
-      unevaluableRepCount: live.interruptedCycles,
-      reliableFrameRatio: live.frames ? live.reliableFrames / live.frames : null, source: 'live',
-    };
-    dispose('本次练习已结束，记录已保存在当前浏览器。');
-    try {
-      await createSessionRepository().save(summary);
-      navigate(`/report/${summary.id}`);
-    } catch (error) {
-      console.error(error); setStatus('练习已结束，但浏览器拒绝了本地保存。请检查存储空间或隐私设置。'); setBusy(false);
-    }
-  };
-
-  useEffect(() => () => {
-    const live = sessionRef.current;
-    sessionRef.current = null;
-    if (live) { live.disposed = true; live.cancelFrame?.(); stopCamera(live.stream); live.video?.pause(); if (live.video) live.video.srcObject = null; live.detector.dispose(); live.evaluator.reset(); live.analyzer.reset(); }
-  }, []);
-
+  const exercise = exerciseId === legacyArmId ? bilateralRaise : exercises.find(item => item.id === exerciseId);
   if (!exercise) return <section className="panel"><h1>练习不存在</h1><Link to="/exercises">返回练习项目</Link></section>;
-  return <div className="content-page session-page">
-    <div className="page-heading"><div><p className="eyebrow">实时练习 · 工程演示</p><h1>单侧手臂侧平举</h1><p className="lead">先确保身体上半身和所选手臂都在画面中。</p></div><Link className="text-link" to="/exercises">退出</Link></div>
-    <div className="notice notice-warning"><strong>待验证演示</strong><span>次数与阶段来自当前工程阈值。下方“画面观察”只比较关键点的图像位置，不能判定肘部是否过高、手腕是否塌陷或动作是否标准。</span></div>
-    <div className="session-layout">
-      <section className="camera-card">
-        <div ref={stageRef} className={`camera-stage ${mirror ? 'mirror' : ''}`}>
-          <video ref={videoRef} playsInline muted aria-label="摄像头实时画面" />
-          <canvas ref={canvasRef} aria-label="人体骨架叠加层" />
-          {!running && <div className="camera-placeholder"><span className="large-icon">▣</span><strong>摄像头预览区域</strong><small>{busy ? '正在初始化…' : '点击下方按钮开启摄像头'}</small></div>}
-          <span className={`live-pill ${running ? 'active' : ''}`}><i />{running ? '实时识别' : '未开启'}</span>
-        </div>
-        <div className="camera-controls">
-          <label>练习侧 <select value={side} disabled={running || busy} onChange={event => setSide(event.target.value as MotionSide)}><option value="left">左侧手臂</option><option value="right">右侧手臂</option></select></label>
-          <label>模型 <select value={model} disabled={running || busy} onChange={event => setModel(event.target.value as PoseModel)}><option value="full">Full · 较高精度</option><option value="lite">Lite · 较快速度</option></select></label>
-          <label className="check-label"><input type="checkbox" checked={mirror} onChange={event => { const value = event.target.checked; setMirror(value); if (sessionRef.current) sessionRef.current.mirror = value; }} /> 镜像画面</label>
-        </div>
-        <div className="actions session-actions">
-          {!running ? <button disabled={busy} onClick={() => void start()}>{busy ? '正在启动…' : '开启摄像头并开始'}</button> : <button className="button-danger" disabled={busy} onClick={() => void finish()}>{busy ? '正在保存…' : '结束练习并生成报告'}</button>}
-          <span className="status-line" role="status">{status}</span>
-        </div>
-      </section>
-      <aside className="live-panel">
-        <div className="live-count"><span>有效计数</span><strong>{motion ? String(motion.repCount).padStart(2, '0') : '00'}</strong><small>完成起始 → 目标区域 → 起始</small></div>
-        <div className="live-metrics"><div><span>当前阶段</span><strong>{motion?.valid ? labels[motion.stage] : '等待识别'}</strong></div><div><span>肩部角度</span><strong>{motion?.angleDeg == null ? '—' : `${motion.angleDeg.toFixed(0)}°`}</strong></div></div>
-        <div className={`quality-card ${reliability?.status ?? 'waiting'}`}><span className="quality-dot" /><div><strong>{reliability ? qualityLabels[reliability.status] : '等待画面识别'}</strong><small>{reliability?.reasons.join('；') || (reliability?.status === 'reliable' ? '所需关键点暂时通过工程质量检查。' : '请允许摄像头，并让肩、肘、腕、髋入画。')}</small></div></div>
-        <section className="observation-card"><h2>画面位置观察</h2>{observation ? observation.map(item => <p key={item}>{item}</p>) : <p>视觉数据不足，暂不能计算相对位置。</p>}<small>图像相对位置仅供调试，机位和身体转向会影响结果。</small></section>
-        <div className="phase-hint"><strong>{motion?.stage === 'holding' ? '到达目标区域，可以放下手臂。' : motion?.stage === 'returning' ? '正在放下，回到起始位置完成本次。' : motion?.stage === 'raising' ? '检测到手臂正在抬起。' : '手臂自然放在身体旁，等待起始姿势识别。'}</strong><small>最高点无需保持；受限或无效时会暂停计数，恢复后请回到起始位置重新开始。</small></div>
-      </aside>
-    </div>
-    <div className="session-footnote">本页面的数据仅在本机处理。关闭页面或浏览器不会自动保存未结束的会话；结束练习后才会生成记录。</div>
-  </div>;
+  return <Practice key={exercise.id} exercise={exercise} />;
 }
