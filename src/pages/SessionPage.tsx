@@ -26,7 +26,7 @@ interface LiveSession {
   lastStage: MotionResult['stage'];
   hasInterruptedCycle: boolean;
   disposed: boolean;
-  mirror: boolean;
+
 }
 
 const labels: Record<MotionResult['stage'], string> = {
@@ -35,7 +35,7 @@ const labels: Record<MotionResult['stage'], string> = {
 const qualityLabels: Record<ReliabilityResult['status'], string> = { reliable: '画面关键点可信', limited: '画面质量受限', invalid: '暂不可识别' };
 const links: Array<[number, number]> = [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [11, 23], [12, 24], [23, 24]];
 
-function paint(canvas: HTMLCanvasElement, frame: PoseFrame | null, mirror: boolean) {
+function paint(canvas: HTMLCanvasElement, frame: PoseFrame | null) {
   const context = canvas.getContext('2d');
   if (!context) return;
   if (frame && (canvas.width !== frame.imageWidth || canvas.height !== frame.imageHeight)) {
@@ -45,7 +45,7 @@ function paint(canvas: HTMLCanvasElement, frame: PoseFrame | null, mirror: boole
   context.clearRect(0, 0, canvas.width, canvas.height);
   if (!frame?.landmarks.length) return;
   context.save();
-  if (mirror) { context.translate(canvas.width, 0); context.scale(-1, 1); }
+  // CSS mirrors the video and overlay together.
   context.lineWidth = Math.max(3, canvas.width / 280);
   context.lineCap = 'round';
   context.strokeStyle = '#62e3c2';
@@ -122,13 +122,13 @@ export default function SessionPage() {
         live.lastStage = result.stage;
         setReliability(quality); setMotion(result);
         setObservation(observeArm(frame, quality, live.side));
-        if (canvasRef.current) paint(canvasRef.current, frame, live.mirror);
+        if (canvasRef.current) paint(canvasRef.current, frame);
         if (frame.landmarks.length !== 33) setStatus('没有检测到完整人体姿态，请调整距离和站位。');
         else if (quality.status === 'reliable') setStatus('正在识别 · 肩、肘、手腕和髋部已追踪');
       }
       const video = live.video;
       if ('requestVideoFrameCallback' in video) {
-        const id = video.requestVideoFrameCallback((_time, metadata) => processRef.current(live, metadata?.mediaTime ? metadata.mediaTime * 1000 : performance.now()));
+        const id = video.requestVideoFrameCallback(time => processRef.current(live, time));
         live.cancelFrame = () => video.cancelVideoFrameCallback(id);
       } else {
         const id = requestAnimationFrame(time => processRef.current(live, time));
@@ -148,7 +148,7 @@ export default function SessionPage() {
     const live: LiveSession = {
       detector: createPoseDetector(model), evaluator: createReliabilityEvaluator({ requiredLandmarkIndices: indices }),
       analyzer: createMotionAnalyzer({ side }), side, model, startedAt: new Date().toISOString(), startedMs: performance.now(),
-      frames: 0, reliableFrames: 0, interruptedCycles: 0, lastStage: 'unknown', hasInterruptedCycle: false, disposed: false, mirror,
+      frames: 0, reliableFrames: 0, interruptedCycles: 0, lastStage: 'unknown', hasInterruptedCycle: false, disposed: false,
     };
     sessionRef.current = live;
     try {
@@ -213,7 +213,7 @@ export default function SessionPage() {
         <div className="camera-controls">
           <label>练习侧 <select value={side} disabled={running || busy} onChange={event => setSide(event.target.value as MotionSide)}><option value="left">左侧手臂</option><option value="right">右侧手臂</option></select></label>
           <label>模型 <select value={model} disabled={running || busy} onChange={event => setModel(event.target.value as PoseModel)}><option value="full">Full · 较高精度</option><option value="lite">Lite · 较快速度</option></select></label>
-          <label className="check-label"><input type="checkbox" checked={mirror} onChange={event => { const value = event.target.checked; setMirror(value); if (sessionRef.current) sessionRef.current.mirror = value; }} /> 镜像画面</label>
+          <label className="check-label"><input type="checkbox" checked={mirror} onChange={event => setMirror(event.target.checked)} /> 镜像画面</label>
         </div>
         <div className="actions session-actions">
           {!running ? <button disabled={busy} onClick={() => void start()}>{busy ? '正在启动…' : '开启摄像头并开始'}</button> : <button className="button-danger" disabled={busy} onClick={() => void finish()}>{busy ? '正在保存…' : '结束练习并生成报告'}</button>}
