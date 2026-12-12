@@ -1,4 +1,5 @@
 import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { practicePath } from './config';
 import HomePage from './pages/HomePage';
 import ExercisePage from './pages/ExercisePage';
 import SessionPage from './pages/SessionPage';
@@ -8,7 +9,7 @@ import HistoryPage from './pages/HistoryPage';
 const navigation = [
   { to: '/', label: '首页', icon: '⌂', end: true },
   { to: '/exercises', label: '练习项目', icon: '☷' },
-  { to: '/session/sample-arm', label: '实时练习', icon: '▣' },
+  { to: practicePath, label: '实时练习', icon: '▣' },
   { to: '/reports', label: '练习报告', icon: '▥' },
   { to: '/history', label: '个人记录', icon: '◷' },
 ];

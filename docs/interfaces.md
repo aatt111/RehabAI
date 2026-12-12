@@ -29,6 +29,12 @@
 
 V0.1 无 HTTP API、数据库或后端接口。未来接口变更须说明影响并同步测试；不预设医学阈值。
 
+## 双臂侧平举
+
+正式练习 `bilateral-raise` 一次评价双侧肩、肘、腕、髋（11–16、23、24）。`createBilateralAnalyzer` 返回兼容 `MotionResult` 的 `BilateralResult`。左右肩角分别为 `leftAngleDeg`、`rightAngleDeg`，不合成为单个角度，`angleDeg` 保持 `null`。两臂共用 `stage` 和 `repCount`。`waitingFor` 标记未同步的一侧或为 `null`，`outOfSync` 表示本轮因不同步取消。工程参数见 [动作模块](../src/motion/README.md)。
+
+旧入口 `/session/sample-arm` 兼容打开双臂练习。新记录的 `exerciseId` 为 `bilateral-raise`，旧记录的 `sample-arm` 仍表示单侧，不改写已有数据。
+
 ## 摄像头预览联调
 
 `createReliabilityEvaluator({ requiredLandmarkIndices })` 或直接传入索引数组以配置必需点。省略索引会返回 invalid，不能默认为所有练习通用。预览显式检查 11、12、13、14、15、16、23、24，与正式练习配置分开。

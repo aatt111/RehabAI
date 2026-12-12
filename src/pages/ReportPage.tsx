@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { bilateralRaise, exerciseName, practicePath } from '../config';
 import type { SessionSummary } from '../types';
 import { createSessionRepository } from '../storage';
 
@@ -12,7 +13,7 @@ export function ReportsPage() {
   const [items, setItems] = useState<SessionSummary[]>([]);
   useEffect(() => { void createSessionRepository().list().then(setItems); }, []);
   return <div className="content-page"><p className="eyebrow">练习报告 · 本地记录</p><h1>练习报告</h1><p className="lead">只汇总实际保存的会话，不使用示例数字填充图表。</p>
-    {items.length ? <div className="record-list">{items.map(item => <Link className="record-row" to={`/report/${item.id}`} key={item.id}><span className="record-date">{new Date(item.startedAt).toLocaleString()}</span><strong>单侧手臂侧平举 · {item.validRepCount} 次</strong><small>{duration(item.durationMs)} · {item.source === 'live' ? '摄像头实时会话' : '演示数据'}</small><span className="chevron">›</span></Link>)}</div> : <section className="empty-state"><span className="feature-icon">▥</span><h2>还没有练习报告</h2><p>结束一次摄像头练习后，报告会保存在这台设备的浏览器中。</p><Link className="button" to="/exercises">前往练习项目</Link></section>}
+    {items.length ? <div className="record-list">{items.map(item => <Link className="record-row" to={`/report/${item.id}`} key={item.id}><span className="record-date">{new Date(item.startedAt).toLocaleString()}</span><strong>{exerciseName(item.exerciseId)} · {item.validRepCount} 次</strong><small>{duration(item.durationMs)} · {item.source === 'live' ? '摄像头实时会话' : '演示数据'}</small><span className="chevron">›</span></Link>)}</div> : <section className="empty-state"><span className="feature-icon">▥</span><h2>还没有练习报告</h2><p>结束一次摄像头练习后，报告会保存在这台设备的浏览器中。</p><Link className="button" to="/exercises">前往练习项目</Link></section>}
   </div>;
 }
 
@@ -27,10 +28,10 @@ export default function ReportPage() {
   }, [sessionId]);
   if (!loaded) return <section className="panel"><p>正在读取本地练习记录…</p></section>;
   if (!summary) return <section className="panel"><p className="eyebrow">练习报告</p><h1>没有找到这条记录</h1><p>记录可能已在浏览器中清除，或来自另一台设备。</p><Link className="button" to="/history">返回个人记录</Link></section>;
-  return <div className="content-page report-page"><p className="eyebrow">练习报告 · {summary.source === 'live' ? '真实摄像头会话' : '演示数据'}</p><h1>本次练习</h1><p className="lead">{new Date(summary.startedAt).toLocaleString()}</p>
+  return <div className="content-page report-page"><p className="eyebrow">练习报告 · {summary.source === 'live' ? '真实摄像头会话' : '演示数据'}</p><h1>本次练习</h1><p className="lead">{exerciseName(summary.exerciseId)} · {new Date(summary.startedAt).toLocaleString()}</p>
     <div className="report-highlight"><div><span>有效计数</span><strong>{summary.validRepCount}</strong><small>次</small></div><div><span>练习时长</span><strong>{duration(summary.durationMs)}</strong></div></div>
     <section className="report-section"><h2>识别数据</h2><div className="report-stats"><div><span>可信帧占比</span><strong>{summary.reliableFrameRatio === null ? '—' : `${Math.round(summary.reliableFrameRatio * 100)}%`}</strong></div><div><span>中断周期估算</span><strong>{summary.unevaluableRepCount}</strong></div><div><span>数据来源</span><strong>{summary.source === 'live' ? '摄像头实时识别' : '演示数据'}</strong></div></div>
       <p className="muted">“可信帧占比”表示关键点通过当前工程质量检查的帧比例，不代表动作规范或练习效果。“中断周期估算”记录进行中遇到无效画面的周期，不等同于未评价次数。当前没有计算动作幅度曲线、节奏质量或动作标准评分。</p></section>
-    <div className="actions"><Link className="button" to="/session/sample-arm">再练一次</Link><Link className="button secondary" to="/history">查看个人记录</Link></div>
+    <div className="actions"><Link className="button" to={practicePath}>{summary.exerciseId === bilateralRaise.id ? '再练一次' : '开始双臂练习'}</Link><Link className="button secondary" to="/history">查看个人记录</Link></div>
   </div>;
 }
