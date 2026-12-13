@@ -19,7 +19,7 @@
 ## 必须共同遵守
 
 - z 不是实际空间距离。二维角度要用图像宽高纠正比例；镜像只在显示层，不改变左右索引语义。
-- 先 E 评价再 B 更新。invalid 或缺少必需信息时不新增有效次数，中断后重新确认完整动作起点。
+- 先由 E 评价当前计算所需的关节。该项评价为 invalid、limited 或缺少必需信息时，不能用这一帧推进该项分析。最终取消后重新确认完整动作起点。
 - limited 默认暂停有效计数；未来放宽须由动作配置明确规定并协调接口，不在 B 自行猜测。
 - 可信程度不是动作正确程度，更不是医学安全评价。工程阈值标注待验证。
 - 无数据角度和分数用 null，不以 0 或随机值替代。0 次仅指尚无有效计数；当前页面以“—”表达识别未接入。
@@ -32,6 +32,10 @@ V0.1 无 HTTP API、数据库或后端接口。未来接口变更须说明影响
 ## 双臂侧平举
 
 正式练习 `bilateral-raise` 一次评价双侧肩、肘、腕、髋（11–16、23、24）。`createBilateralAnalyzer` 返回兼容 `MotionResult` 的 `BilateralResult`。左右肩角分别为 `leftAngleDeg`、`rightAngleDeg`，不合成为单个角度，`angleDeg` 保持 `null`。两臂共用 `stage` 和 `repCount`。`waitingFor` 标记未同步的一侧或为 `null`，`outOfSync` 表示本轮因不同步取消。工程参数见 [动作模块](../src/motion/README.md)。
+
+正式页在八点评价之外，独立评估双肩、双肘与双髋六点。仅在六点评价 reliable 且几何与时间连续时可将真实肩角交给 B。八点结果仍用于整帧质量统计，可能在该帧肩角可用时为 limited 或 invalid。手腕受限的对应侧停止细节观察。独立联调页、默认分析器和通用 evaluateFrame 仍按原契约工作。
+
+会话层在站位确认后开始统计。试抬不计次，暂停再开保留次数，重新检查站位。短暂异常冻结阶段并丢弃未确认的候选证据，最终取消才记录一次。报告的 `reliableFrameRatio` 使用正式练习期的八点结果，`unevaluableRepCount` 记录未完成周期最终取消及超时不同步事件。详见[稳定性验证与审核项](pose-robustness.md)。
 
 旧入口 `/session/sample-arm` 兼容打开双臂练习。新记录的 `exerciseId` 为 `bilateral-raise`，旧记录的 `sample-arm` 仍表示单侧，不改写已有数据。
 

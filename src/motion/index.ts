@@ -92,7 +92,7 @@ function nextStage(stage: MotionStage, angle: number, options: SideRaiseOptions)
 }
 
 // Both shoulders share one cycle. Never combine two independent rep counts.
-function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
+function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number, timed = false) {
   if (!validOptions(options)) throw new Error('Invalid side raise engineering parameters');
   const sides: MotionSide[] = maxLagMs === undefined ? [options.side] : ['left', 'right'];
   const calculator = createAngleCalculator(options.minVectorPx);
@@ -102,12 +102,19 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
   let lastTimestamp: number | undefined;
   let candidate: MotionStage | undefined;
   let candidateFrames = 0;
+  let candidateSince = 0;
+  let sampleTime = 0;
+  let previousAngles: number[] | undefined;
+  let previousTime = 0;
+  let suspendedAt: number | undefined;
   let mismatchSince: number | undefined;
   let waitingFor: MotionSide | null = null;
   let outOfSync = false;
 
   function clearCycle(laggingSide: MotionSide | null = null) {
     stage = 'unknown';
+    previousAngles = undefined;
+    suspendedAt = undefined;
     samples.forEach(history => { history.length = 0; });
     candidate = undefined;
     candidateFrames = 0;
@@ -118,9 +125,10 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
 
   function confirm(next: MotionStage | undefined) {
     if (!next) { candidate = undefined; candidateFrames = 0; return; }
+    if (candidate !== next) candidateSince = sampleTime;
     candidateFrames = candidate === next ? candidateFrames + 1 : 1;
     candidate = next;
-    if (candidateFrames < options.confirmationFrames) return;
+    if (candidateFrames < options.confirmationFrames || (timed && sampleTime - candidateSince < 32)) return;
     if (stage === 'returning' && next === 'ready') repCount++;
     stage = next;
     waitingFor = null;
@@ -130,6 +138,11 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
   }
 
   function advance(angles: number[], time: number) {
+    sampleTime = time;
+    const prior = previousAngles;
+    const dt = time - previousTime;
+    previousAngles = angles;
+    previousTime = time;
     const first = nextStage(stage, angles[0], options);
     const second = sides.length === 2 ? nextStage(stage, angles[1], options) : first;
     // The first matching frame must arrive within the tolerance, even at low frame rates.
@@ -152,6 +165,14 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
     }
     mismatchSince = undefined;
     waitingFor = null;
+    if (timed && first && prior && dt>0) {
+      // A noisy threshold reversal must not confirm a transition in the wrong direction.
+      const sign = first === 'raising' || first === 'holding' ? 1 : -1;
+      if (angles.some((v,i)=> sign*(v-prior[i])*1000/dt < -95)) {
+        confirm(undefined);
+        return;
+      }
+    }
     confirm(first);
   }
 
@@ -172,6 +193,10 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
         lastTimestamp = Number.isFinite(time) && time >= 0 ? time : undefined;
         return result(null);
       }
+      if (suspendedAt !== undefined) {
+        if (mismatchSince !== undefined) mismatchSince += time-suspendedAt;
+        suspendedAt = undefined;
+      }
       lastTimestamp = time;
       const angles: number[] = [];
       for (const [i, side] of sides.entries()) {
@@ -184,6 +209,13 @@ function createRaiseTracker(options: SideRaiseOptions, maxLagMs?: number) {
       }
       advance(angles, time);
       return result(angles);
+    },
+    suspend(time: number) {
+      // Freeze the last confirmed stage only. Do not span gaps with evidence.
+      suspendedAt ??= time;
+      previousAngles = undefined;
+      samples.forEach(history => { history.length = 0; });
+      confirm(undefined);
     },
     reset() {
       clearCycle();
@@ -204,14 +236,15 @@ export function createMotionAnalyzer(overrides: Partial<SideRaiseOptions> = {}):
   };
 }
 
-type BilateralOptions = Omit<SideRaiseOptions, 'side'> & { maxLagMs: number };
+type BilateralOptions = Omit<SideRaiseOptions, 'side'> & { maxLagMs: number; timed: boolean };
 
 export function createBilateralAnalyzer(overrides: Partial<BilateralOptions> = {}) {
   // Provisional timing tolerance for ordinary left/right camera and movement differences.
-  const { maxLagMs = 600, ...options } = overrides;
+  const { maxLagMs = 600, timed = false, ...options } = overrides;
   if (!Number.isFinite(maxLagMs) || maxLagMs < 0) throw new Error('Invalid bilateral timing tolerance');
-  const tracker = createRaiseTracker({ ...defaults, ...options }, maxLagMs);
+  const tracker = createRaiseTracker({ ...defaults, ...options }, maxLagMs, timed);
   return {
+    suspend: tracker.suspend,
     update(frame: PoseFrame | null, reliability: ReliabilityResult): BilateralResult {
       const { angles, ...result } = tracker.update(frame, reliability);
       return {
