@@ -4,6 +4,7 @@ import CameraGuide from '../components/CameraGuide';
 import { bilateralRaise, exercises, legacyArmId } from '../config';
 import type { BilateralResult } from '../motion';
 import type { PoseModel } from '../pose';
+import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
 import type { ExerciseConfig, MotionStage, ReliabilityResult } from '../types';
 import './session.css';
@@ -152,6 +153,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg>
           开启摄像头并开始
         </button>}
+        {idle && exercise.id === bilateralRaise.id && <RaiseDemoButton onCapture={start} />}
         {opening && <button onClick={() => pause()}>取消连接</button>}
         {(running || paused) && <>
           <button onClick={paused ? start : () => pause()}>
