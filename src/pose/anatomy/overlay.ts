@@ -1,0 +1,222 @@
+import type { Matte } from './matte';
+import { anatomy } from './tissue';
+import type { PoseFrame, MotionStage } from '../../types';
+import {
+  indices,
+  project,
+  observe,
+  unit,
+  normal,
+  add,
+  mix,
+  diff,
+  mint,
+  sides,
+  rad,
+  clamp,
+  length,
+  telemetry,
+  type P,
+  type Pen,
+  type Joints,
+  type Settings,
+} from './geometry';
+
+function line(c: Pen, a: P, b: P) {
+  c.beginPath();
+  c.moveTo(a.x, a.y);
+  c.lineTo(b.x, b.y);
+  c.stroke();
+}
+function sector(c: Pen, a: P, p: P, b: P, r: number, color: string) {
+  const start = rad(diff(a, p)),
+    delta = rad(diff(b, p)) - start;
+  const end = start + Math.atan2(Math.sin(delta), Math.cos(delta));
+  c.beginPath();
+  c.moveTo(p.x, p.y);
+  c.arc(p.x, p.y, r, start, end, end < start);
+  c.closePath();
+  c.fillStyle = color + '35';
+  c.fill();
+  c.beginPath();
+  c.arc(p.x, p.y, r, start, end, end < start);
+  c.strokeStyle = color;
+  c.stroke();
+}
+function numbers(c: Pen, position: P, text: string, color: string, s: number, mirror: boolean) {
+  const w = 3.6 * s,
+    h = 1.75 * s;
+  c.save();
+  c.translate(
+    clamp(position.x, w / 2 + 2, c.canvas.width - w / 2 - 2),
+    clamp(position.y, h / 2 + 2, c.canvas.height - h / 2 - 2),
+  );
+  if (mirror) c.scale(-1, 1);
+  c.fillStyle = 'rgba(7,26,30,.89)';
+  c.strokeStyle = color + 'bc';
+  c.lineWidth = 0.062 * s;
+  c.beginPath();
+  c.roundRect(-w / 2, -h / 2, w, h, 0.46 * s);
+  c.fill();
+  c.stroke();
+  c.font = '600 ' + s + 'px system-ui, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = 'white';
+  c.fillText(text, 0, 0);
+  c.restore();
+}
+function skeleton(c: Pen, p: Joints, u: number, f: PoseFrame) {
+  c.lineWidth = u * 0.19;
+  c.strokeStyle = mint;
+  c.shadowColor = '#072e29';
+  c.shadowBlur = 0.25 * u;
+  for (const [a, b] of [
+    [11, 12],
+    [11, 23],
+    [12, 24],
+    [23, 24],
+    [11, 13],
+    [13, 15],
+    [12, 14],
+    [14, 16],
+  ]) {
+    if (p[a] && p[b]) {
+      const weak = [a, b].some((i) => (f.landmarks[i]?.visibility ?? 0) < 0.68);
+      c.setLineDash(weak ? [u * 0.31, u * 0.22] : []);
+      c.globalAlpha = weak ? 0.58 : 1;
+      line(c, p[a]!, p[b]!);
+    }
+  }
+  c.setLineDash([]);
+  c.globalAlpha = 1;
+  for (const i of indices) {
+    const j = p[i];
+    if (!j) continue;
+    c.beginPath();
+    c.arc(j.x, j.y, 0.335 * u, 0, Math.PI * 2);
+    c.fillStyle = sides[(i - 1) % 2];
+    c.fill();
+    c.strokeStyle = '#f5fffa';
+    c.lineWidth = 0.095 * u;
+    c.stroke();
+  }
+  c.shadowBlur = 0;
+}
+type Trail = Array<P & { t: number }>;
+function trace(c: Pen, trail: Trail, p: P | undefined, t: number, u: number) {
+  if (!p || !trail.length || t - trail.at(-1)!.t > 140) trail.length = 0;
+  if (!p) return;
+  trail.push({ ...p, t });
+  while (trail.length > 36 || t - trail[0].t > 410) trail.shift();
+  for (let n = 1; n < trail.length; n++) {
+    c.globalAlpha = (0.78 * n) / trail.length;
+    c.lineWidth = (u * 0.16 * n) / trail.length;
+    line(c, trail[n - 1], trail[n]);
+  }
+  c.globalAlpha = 1;
+  if (trail.length > 2 && length(diff(p, trail[0])) > u * 1.9) {
+    const dir = unit(diff(p, trail[Math.floor(trail.length * 0.45)]));
+    const head = add(p, dir, u * 0.98);
+    c.lineWidth = 0.145 * u;
+    for (const sign of [-1, 1]) line(c, head, add(add(head, dir, -u * 0.56), normal(dir), sign * u * 0.33));
+  }
+}
+
+export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte) {
+  const history = telemetry();
+  const trails: Trail[] = [[], []];
+  let last = 0,
+    lift = 0;
+  function draw(
+    raw: PoseFrame,
+    display: PoseFrame,
+    hidden: number[],
+    settings: Settings,
+    mirror: boolean,
+    stage: MotionStage,
+    reps: number,
+    box = canvas.parentElement,
+  ) {
+    const t = raw.timestampMs;
+    const data = history(t, observe(project(raw, hidden)), stage, reps);
+    const c = canvas.getContext('2d');
+    if (!c) return data;
+    const w = raw.imageWidth,
+      h = raw.imageHeight;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      last = 0;
+    }
+    c.clearRect(0, 0, w, h);
+    const p = project(display, hidden);
+    const u = clamp(w / 54, h / 57, h / 28);
+    const fit = box ? Math.min(box.clientWidth / w, box.clientHeight / h) : 1;
+    const font = clamp(11 / (fit || 1), u, u * 1.54);
+    if (!last || t - last > 180 || t <= last || !settings.trail) trails.forEach((a) => (a.length = 0));
+    lift +=
+      ((stage === 'holding' ? 1 : stage === 'raising' ? 0.7 : stage === 'returning' ? 0.45 : 0) - lift) *
+      (1 - Math.exp(-Math.max(0, t - last) / 210));
+    last = t;
+    c.save();
+    c.lineJoin = c.lineCap = 'round';
+    if (settings.muscles && (!matte || matte.current(t)) && p[11] && p[12]) {
+      anatomy(c, p, settings.deep, settings.opacity, lift, raw, matte);
+      matte?.clip(c);
+    }
+    if (settings.angles && p[11] && p[12]) {
+      const a = p[11],
+        b = p[12],
+        mid = mix(a, b),
+        half = length(diff(a, b)) * 0.78;
+      c.lineWidth = u * 0.07;
+      c.strokeStyle = '#ffffffaa';
+      c.setLineDash([u * 0.32, u * 0.32]);
+      line(c, { x: mid.x - half, y: mid.y }, { x: mid.x + half, y: mid.y });
+      if (p[23] && p[24]) line(c, mid, mix(p[23], p[24]));
+      c.setLineDash([]);
+    }
+    for (const i of [0, 1]) {
+      const s = p[11 + i],
+        e = p[13 + i],
+        r = p[15 + i],
+        hip = p[23 + i],
+        color = sides[i];
+      c.strokeStyle = color;
+      if (settings.trail) trace(c, trails[i], r, t, u);
+      if (settings.angles && s && e) {
+        const radius = Math.min(u * 1.75, length(diff(s, e)) * 0.31);
+        c.lineWidth = 0.1 * u;
+        if (hip && data.shoulder[i] != null) sector(c, hip, s, e, radius, color);
+        if (r && data.elbow[i] != null) sector(c, s, e, r, radius * 0.81, color);
+      }
+    }
+    if (settings.bones) skeleton(c, p, u, raw);
+    if (settings.angles)
+      for (const i of [0, 1]) {
+        const s = p[11 + i],
+          e = p[13 + i],
+          other = p[12 - i],
+          sign = s && other ? Math.sign(s.x - other.x) : 1 - 2 * i;
+        if (s && data.shoulder[i] != null)
+          numbers(
+            c,
+            { x: s.x, y: s.y - font * 2.82 },
+            Math.round(data.shoulder[i]!) + '°',
+            sides[i],
+            font,
+            mirror,
+          );
+        if (s && e && data.elbow[i] != null) {
+          const dir = unit(diff(e, s)),
+            n = normal(dir);
+          const where = add(e, n, sign * font * 2.72);
+          numbers(c, where, Math.round(data.elbow[i]!) + '°', sides[i], font, mirror);
+        }
+      }
+    c.restore();
+    return data;
+  }
+  return { draw };
+}

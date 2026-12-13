@@ -1,0 +1,475 @@
+.app-shell:has(.studio) {
+  background: #09171b;
+}
+.page-content:has(.studio) {
+  max-width: 1480px;
+}
+.practice.studio {
+  --aqua: #62e3c2;
+  --ash: #a6bcbd;
+  --edge: #ffffff17;
+  --gap: clamp(9px, 1.7dvh, 18px);
+  color: #f0f8f7;
+  background: radial-gradient(ellipse at 15% 15%, #153539, transparent 63%), #09171b;
+  max-height: none;
+}
+.studio button:focus-visible {
+  outline: 3px solid #ffb87d;
+  outline-offset: 2px;
+}
+.studio button:not(.practice-feedback) {
+  transition: background 0.15s;
+}
+.studio .practice-header .capture-settings,
+.studio .practice-header .practice-diagnostics,
+.studio .practice-back {
+  color: #cee3e2;
+  background: #173034;
+  border: 1px solid #284447;
+}
+.studio .practice-clock {
+  color: var(--aqua);
+}
+.studio-stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+.studio .practice-view {
+  background: #061013;
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.studio .practice-cover {
+  background: radial-gradient(ellipse at 50% 45%, #1f4244, #0d2226 70%);
+}
+.studio .practice-panel {
+  min-height: 0;
+  align-content: start;
+  grid-auto-rows: max-content;
+  background: #11252a;
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  padding: clamp(12px, 2vw, 24px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3b5a5e transparent;
+}
+.studio .motion-title,
+.motion-plot header,
+.layer-dialog form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.studio .motion-title {
+  font-size: 18px;
+  font-weight: 630;
+}
+.studio .motion-title small {
+  margin-left: auto;
+}
+.studio .practice-options legend,
+.studio .motion-title small,
+.motion-analysis small,
+.studio .practice-note {
+  color: var(--ash);
+  font-weight: 400;
+  font-size: 12px;
+}
+.studio .practice-options div,
+.studio .practice-values {
+  background: #0b1b20;
+  border: 1px solid var(--edge);
+}
+.studio .practice-options button {
+  color: #bfd5d2;
+}
+.studio .practice-options [aria-pressed='true'],
+.studio .practice-actions button:first-child {
+  background: var(--aqua);
+  color: #07211e;
+}
+.studio .practice-actions button {
+  background: #1e373e;
+  border: 1px solid var(--edge);
+  color: white;
+  font-size: 15px;
+}
+.studio .practice-actions button:hover,
+.studio .practice-header button:hover,
+.anatomy-tools button:hover {
+  background: #305359;
+  color: white;
+}
+.studio .practice-values > div + div {
+  border-color: var(--edge);
+}
+.studio .practice-values dd,
+.motion-analysis dd {
+  color: #ecf5f3;
+}
+.studio .practice-values dt,
+.motion-analysis dt {
+  color: var(--ash);
+  font-size: 12px;
+}
+.studio .practice-values > :first-child dd,
+.studio .practice-values > :nth-child(3) dd,
+.motion-plot span:first-of-type {
+  color: var(--aqua);
+}
+.studio .practice-values > :last-child dd,
+.motion-plot span:last-child {
+  color: #ffb87d;
+}
+.studio .practice-values > :nth-child(2) dd {
+  font-size: 16px;
+}
+.studio .practice-feedback {
+  background: #143637;
+  border: 1px solid #2c514f;
+  color: #abedda;
+  font-size: 15px;
+  min-height: 52px;
+}
+.studio .practice-feedback[data-alert='true'] {
+  background: #3d2b20;
+  color: #ffd19c;
+  border-color: #604832;
+}
+.studio .practice-details {
+  color: #193937;
+}
+.studio-tip {
+  padding: 20px;
+  background: linear-gradient(135deg, #263739, #172c30);
+  border: 1px solid #ffffff14;
+  border-radius: 16px;
+}
+.studio-tip strong {
+  color: #ffaf86;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio-tip strong:before,
+.motion-plot span:before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.studio-tip p {
+  color: #cad8d9;
+  font-size: 14px;
+  line-height: 1.65;
+  margin: 8px 0;
+}
+.studio .try-visual {
+  background: transparent;
+  color: var(--aqua);
+  border: none;
+  padding: 0;
+  min-height: 38px;
+  font-size: 15px;
+}
+.studio .try-visual:hover {
+  text-decoration: underline;
+}
+.anatomy-tools {
+  display: flex;
+  gap: 4px;
+  background: #14292d;
+  border: 1px solid var(--edge);
+  padding: 5px;
+  border-radius: 16px;
+}
+.anatomy-tools > button {
+  min-width: 0;
+  min-height: 43px;
+  flex: 1;
+  border: none;
+  padding: 4px 2px;
+  font-size: 15px;
+  color: #c0d2d2;
+  background: transparent;
+  border-radius: 11px;
+  gap: 6px;
+}
+.anatomy-tools > button[aria-pressed='true'] {
+  background: #22504e;
+  color: #89f6d8;
+  box-shadow: inset 0 0 0 1px #59bda566;
+}
+.anatomy-tools .layer-config {
+  flex: 0 0 44px;
+  background: #223e43;
+}
+.layer-dialog form {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.studio .layer-dialog button {
+  width: auto;
+  font-size: 14px;
+  padding: 6px 12px;
+  min-height: 36px;
+}
+.layer-dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 0;
+  border-bottom: 1px solid #dae6e4;
+}
+.layer-dialog input {
+  accent-color: #126b63;
+  height: 20px;
+  max-width: 52%;
+}
+.layer-dialog input[type='checkbox'] {
+  width: 20px;
+}
+.layer-dialog p {
+  font-size: 13px;
+}
+.motion-analysis {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+.motion-plot {
+  background: #0a1c21;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  padding: 12px;
+}
+.motion-plot span {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.motion-plot span:nth-child(3) {
+  margin-left: auto;
+}
+.motion-plot span:before {
+  margin-right: 5px;
+  width: 6px;
+  height: 6px;
+}
+.practice.studio .motion-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 17dvh;
+  margin-top: 8px;
+  stroke: none;
+}
+.motion-plot text {
+  fill: #88a9a9;
+  font: 11px system-ui;
+}
+.motion-analysis summary {
+  cursor: pointer;
+  color: #d8e9e7;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.motion-analysis dl {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 9px 0;
+  gap: 12px 6px;
+}
+.motion-analysis dd {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+.motion-analysis small {
+  line-height: 1.4;
+}
+@media (min-width: 900px) {
+  .practice.studio {
+    grid-template-columns: minmax(0, 1fr) clamp(370px, 33vw, 446px);
+  }
+  .studio .practice-panel {
+    align-content: safe center;
+  }
+}
+@media (max-width: 1060px) {
+  .studio .anatomy-tools button:not(.layer-config) svg {
+    display: none;
+  }
+  .studio .anatomy-tools > button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 899px) {
+  .studio .motion-title,
+  .studio .studio-tip p,
+  .studio .studio-tip strong,
+  .studio .practice-note {
+    display: none;
+  }
+  .studio .studio-tip {
+    padding: 0;
+    text-align: center;
+    background: none;
+    border: none;
+  }
+  .studio .practice-panel {
+    padding: 8px;
+    gap: 7px;
+    border-radius: 16px;
+  }
+  .studio .practice-values dd {
+    font-size: 18px;
+    min-height: 24px;
+  }
+  .studio .practice-values > div:first-child dd {
+    font-size: 23px;
+    min-height: 24px;
+  }
+  .studio .practice-feedback {
+    min-height: 42px;
+    padding: 6px 9px;
+    font-size: 14px;
+  }
+  .studio .practice-actions button {
+    min-height: 42px;
+    font-size: 14px;
+  }
+  .studio .practice-values {
+    padding: 6px 0;
+    border-radius: 13px;
+  }
+  .motion-analysis {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .motion-analysis summary {
+    padding: 3px 5px;
+  }
+  .motion-plot {
+    padding: 6px 10px;
+  }
+  .practice.studio .motion-plot svg {
+    height: 61px;
+    margin: 2px 0 0;
+  }
+  .motion-plot header {
+    gap: 5px;
+  }
+  .motion-plot header small {
+    font-size: 11px;
+  }
+  .studio-stage {
+    gap: 7px;
+  }
+  .anatomy-tools {
+    padding: 3px;
+    gap: 2px;
+    border-radius: 14px;
+  }
+  .anatomy-tools > button {
+    min-height: 36px;
+  }
+  .anatomy-tools .layer-config {
+    flex-basis: 36px;
+  }
+  .studio .practice-quality,
+  .studio .practice-arm,
+  .studio .practice-mirror {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+  .studio .practice-overlay {
+    inset: 6px 7px auto;
+  }
+  .studio .practice-mirror {
+    min-height: 35px;
+  }
+  .studio .practice-arm {
+    bottom: 6px;
+    left: 7px;
+  }
+}
+@media (orientation: portrait) and (max-width: 899px) {
+  .studio .practice-panel {
+    max-height: 43dvh;
+  }
+  .studio .practice-actions button svg {
+    display: none;
+  }
+  .studio .practice-view {
+    border-radius: 14px;
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .practice.studio {
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) clamp(260px, 34vw, 315px);
+  }
+  .studio .practice-actions button svg {
+    display: none;
+  }
+  .studio .practice-panel {
+    gap: 5px;
+  }
+  .studio .practice-actions button {
+    font-size: 13px;
+    min-height: 40px;
+  }
+  .studio .practice-feedback {
+    min-height: 38px;
+    font-size: 13px;
+  }
+  .practice.studio .motion-plot svg {
+    height: 44px;
+  }
+  .studio .practice-header h1 {
+    font-size: 17px;
+  }
+  .studio .practice-values > div:nth-child(2) dd {
+    font-size: 14px;
+  }
+  .studio .practice-clock {
+    font-size: 14px;
+  }
+}
+.studio .practice-overlay[data-clear='true'] {
+  display: none;
+}
+.studio[data-mode='sample'] .practice-clock {
+  margin-left: auto;
+}
+.studio .practice-arm[hidden] {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .studio .layer-dialog {
+    width: min(650px, 90vw);
+    padding: 12px 20px;
+  }
+  .studio .layer-dialog label {
+    display: inline-flex;
+    width: 47%;
+    margin-right: 3%;
+    padding: 4px 0;
+  }
+  .studio .layer-dialog label:last-of-type {
+    display: flex;
+    width: 100%;
+  }
+  .studio .layer-dialog p {
+    margin: 8px 0;
+    font-size: 12px;
+  }
+  .studio .layer-dialog form {
+    margin-bottom: 5px;
+  }
+}

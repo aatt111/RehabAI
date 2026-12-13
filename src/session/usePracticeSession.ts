@@ -1,62 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createBilateralAnalyzer, type BilateralResult } from '../motion';
+import { createPracticeTracker, type PracticeSample } from './raiseTracking';
+import { createDiagnostics } from './diagnostics';
+import { createDisplayFilter } from '../pose/display';
+import { createOverlay } from '../pose/anatomy/overlay';
+import { silhouette } from '../pose/anatomy/matte';
+import type { Settings, LiveMetrics } from '../pose/anatomy/geometry';
 import { createPoseDetector, type PoseModel } from '../pose';
 import { openFrontCamera, stopCamera } from '../pose/camera';
+import type { CameraOptions } from '../pose/captureOptions';
 import { observeArm } from '../pose/preview/observations';
-import { createReliabilityEvaluator } from '../reliability';
 import { createSessionRepository } from '../storage';
-import type { ExerciseConfig, MotionStage, PoseFrame, ReliabilityResult, SessionSummary } from '../types';
-import { evaluateFrame } from './index';
+import type { ExerciseConfig, SessionSummary } from '../types';
 
 type Mode = 'idle' | 'opening' | 'running' | 'paused' | 'saving';
 
-interface Reading {
-  motion: BilateralResult;
-  reliability: ReliabilityResult;
+interface Reading extends PracticeSample {
   observations: string[];
+  visual: LiveMetrics;
+  hasMask: boolean;
 }
 
 function newTotals() {
   return {
-    startedAt: '', durationMs: 0, count: 0, frames: 0, reliable: 0,
-    interrupted: 0, hasMotionData: false,
+    startedAt: '',
+    durationMs: 0,
+    count: 0,
+    frames: 0,
+    reliable: 0,
+    interrupted: 0,
+    hasMotionData: false,
   };
-}
-
-const links: Array<[number, number]> = [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [11, 23], [12, 24], [23, 24]];
-
-function paint(canvas: HTMLCanvasElement, frame: PoseFrame | null) {
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  if (frame && (canvas.width !== frame.imageWidth || canvas.height !== frame.imageHeight)) {
-    canvas.width = frame.imageWidth;
-    canvas.height = frame.imageHeight;
-  }
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  if (!frame?.landmarks.length) return;
-  context.save();
-  // CSS mirrors the video and overlay together.
-  context.lineWidth = Math.max(3, canvas.width / 280);
-  context.lineCap = 'round';
-  context.strokeStyle = '#62e3c2';
-  for (const [from, to] of links) {
-    const a = frame.landmarks[from];
-    const b = frame.landmarks[to];
-    if ((a?.visibility ?? 0) < .35 || (b?.visibility ?? 0) < .35) continue;
-    context.beginPath();
-    context.moveTo(a.x * canvas.width, a.y * canvas.height);
-    context.lineTo(b.x * canvas.width, b.y * canvas.height);
-    context.stroke();
-  }
-  for (const index of [11, 12, 13, 14, 15, 16, 23, 24]) {
-    const point = frame.landmarks[index];
-    if ((point?.visibility ?? 0) < .35) continue;
-    context.beginPath();
-    context.arc(point.x * canvas.width, point.y * canvas.height, Math.max(5, canvas.width / 180), 0, Math.PI * 2);
-    context.fillStyle = index % 2 ? '#5be6c0' : '#ffb87d';
-    context.fill();
-  }
-  context.restore();
 }
 
 function failureMessage(error: unknown) {
@@ -67,9 +40,18 @@ function failureMessage(error: unknown) {
   return error.message;
 }
 
-export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
+export function usePracticeSession(
+  exercise: ExerciseConfig,
+  model: PoseModel,
+  view: { current: { settings: Settings; mirror: boolean } },
+) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [camera, setCamera] = useState<CameraOptions>({ lens: 'user', preset: 'hd' });
+  const [trial, setTrial] = useState(false);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [metrics, setMetrics] = useState(createDiagnostics);
+  const trialControl = useRef<(() => void) | undefined>(undefined);
   const totals = useRef(newTotals());
   const release = useRef<(() => void) | null>(null);
   const saving = useRef(false);
@@ -112,11 +94,25 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
     setMessage('请允许浏览器使用摄像头');
     const stats = totals.current;
     const previousCount = stats.count;
+    let averageCost = 0;
+    let maskLimit = 384;
+    const matte = silhouette();
+    const overlay = createOverlay(canvas, matte);
     const detector = createPoseDetector(model);
-    const evaluator = createReliabilityEvaluator(exercise.requiredLandmarkIndices);
-    // A new segment must confirm the starting pose again, even after a short pause.
-    const analyzer = createBilateralAnalyzer();
-    let lastStage: MotionStage = 'unknown';
+    detector.useSegmentation?.((t, mask) => {
+      if (view.current.settings.muscles) matte.update(t, mask, maskLimit);
+    });
+    let watchdog: number | undefined;
+    let previousFrame = performance.now();
+
+    const tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+    trialControl.current = tracker.skipTrial;
+    const display = createDisplayFilter();
+    const diagnostics = createDiagnostics();
+    setMetrics(diagnostics);
+    let lastRender = -Infinity;
+    let lastKey = '';
+    let lastMediaTime: number | undefined;
     let stream: MediaStream | undefined;
     let cancelFrame: (() => void) | undefined;
     let clock: number | undefined;
@@ -124,6 +120,7 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
     let stopped = false;
 
     release.current = () => {
+      trialControl.current = undefined;
       stopped = true;
       release.current = null;
       cancelFrame?.();
@@ -133,28 +130,77 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
       video.pause();
       video.srcObject = null;
       canvas.width = 0;
+      window.clearInterval(watchdog);
+      matte.dispose();
       detector.dispose();
     };
 
-    function onFrame(now: number) {
+    function onFrame(now: number, metadata?: VideoFrameCallbackMetadata) {
       if (stopped || !video || !canvas) return;
       try {
-        const frame = detector.detect(video, now);
+        // Register the next callback only when the current inference has completed.
+        const time = metadata?.mediaTime;
+        const begin = performance.now();
+        const frame = time !== undefined && time === lastMediaTime ? null : detector.detect(video, now);
         if (frame) {
-          const { reliability, motion } = evaluateFrame(frame, evaluator, analyzer);
-          stats.frames++;
-          if (reliability.status === 'reliable') stats.reliable++;
-          if (motion.valid) stats.hasMotionData = true;
-          if (!motion.valid && ['raising', 'holding', 'returning'].includes(lastStage)) {
-            stats.interrupted++;
+          lastMediaTime = time;
+          const latency = performance.now() - begin;
+          const sample = tracker.update(frame);
+          const { reliability, motion, calibrated } = sample;
+          diagnostics.record(frame, sample, latency);
+          if (calibrated) {
+            if (segmentStart === undefined) {
+              stats.startedAt ||= new Date().toISOString();
+              segmentStart = performance.now();
+            }
+            stats.frames++;
+            if (reliability.status === 'reliable') stats.reliable++;
+            if (motion.valid && sample.state !== 'LOST') stats.hasMotionData = true;
+            if (sample.cancelled) stats.interrupted++;
+            stats.count = previousCount + motion.repCount;
           }
-          lastStage = motion.stage;
-          stats.count = previousCount + motion.repCount;
-          setCount(stats.count);
-          const observations = (['left', 'right'] as const).flatMap(side =>
-            (observeArm(frame, reliability, side) ?? []).map(text => (side === 'left' ? '左臂 · ' : '右臂 · ') + text));
-          setReading({ motion, reliability, observations });
-          paint(canvas, frame);
+          previousFrame = performance.now();
+          const hidden = [15, 16].filter(
+            (_, i) => sample.armQuality[i].status !== 'reliable' || sample.suppressWrist[i],
+          );
+          const { settings, mirror } = view.current;
+          const skip =
+            sample.angleQuality.status !== 'reliable' ||
+            sample.state === 'TEMPORARILY_LOST' ||
+            sample.state === 'RECOVERING' ||
+            (sample.state === 'LOST' && !motion.valid);
+          const raw = skip ? { ...frame, landmarks: [] } : frame;
+          const visual = overlay.draw(
+            raw,
+            display(raw),
+            hidden,
+            settings,
+            mirror,
+            motion.stage,
+            motion.repCount,
+          );
+          averageCost = 0.94 * averageCost + 0.06 * (performance.now() - begin);
+          if (averageCost > 42) maskLimit = 240;
+          else if (averageCost < 32) maskLimit = 384;
+          const key = [motion.stage, motion.repCount, motion.waitingFor, sample.guide, sample.hint].join('/');
+          if (now - lastRender >= (averageCost > 42 ? 180 : 100) || key !== lastKey) {
+            lastRender = now;
+            lastKey = key;
+            setCount(stats.count);
+            const observations = (['left', 'right'] as const).flatMap((side, i) =>
+              sample.suppressWrist[i] || !motion.valid
+                ? []
+                : (observeArm(frame, sample.armQuality[i], side) ?? []).map(
+                    (text) => (side === 'left' ? '左臂 · ' : '右臂 · ') + text,
+                  ),
+            );
+            setReading({
+              ...sample,
+              observations,
+              visual: { ...visual, series: visual.series.slice() },
+              hasMask: matte.current(frame.timestampMs),
+            });
+          }
         }
         if (typeof video.requestVideoFrameCallback === 'function') {
           const id = video.requestVideoFrameCallback(onFrame);
@@ -169,15 +215,28 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
     }
 
     try {
-      const acquired = await openFrontCamera();
+      const acquired = await openFrontCamera(camera);
       if (stopped) {
         stopCamera(acquired);
         return;
       }
       stream = acquired;
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-        if (!stopped) pause('摄像头已断开，请检查设备后继续。');
-      }, { once: true });
+      diagnostics.connect(stream.getVideoTracks()[0]);
+      void navigator.mediaDevices
+        ?.enumerateDevices?.()
+        .then((list) => {
+          if (!stopped) setDevices(list.filter((device) => device.kind === 'videoinput' && device.deviceId));
+        })
+        .catch(() => {
+          /* Device labels are optional. */
+        });
+      stream.getVideoTracks()[0]?.addEventListener(
+        'ended',
+        () => {
+          if (!stopped) pause('摄像头已断开，请检查设备后继续。');
+        },
+        { once: true },
+      );
       video.srcObject = stream;
       await video.play();
       if (stopped) return;
@@ -185,14 +244,19 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
       await detector.initialize();
       if (stopped) return;
 
-      stats.startedAt ||= new Date().toISOString();
       const startTime = performance.now();
-      segmentStart = startTime;
       clock = window.setInterval(() => {
-        setSeconds(Math.floor((stats.durationMs + performance.now() - startTime) / 1000));
+        if (segmentStart !== undefined)
+          setSeconds(Math.floor((stats.durationMs + performance.now() - segmentStart) / 1000));
       }, 250);
       setMessage('');
       setMode('running');
+      watchdog = window.setInterval(() => {
+        if (performance.now() - previousFrame > 450 && canvas.width) {
+          canvas.width = 0;
+          setReading(null);
+        }
+      }, 200);
       onFrame(startTime);
     } catch (error) {
       if (!stopped) pause(failureMessage(error));
@@ -200,7 +264,11 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
   }
 
   async function finish() {
-    if (saving.current || !totals.current.startedAt) return;
+    if (saving.current) return;
+    if (!totals.current.startedAt) {
+      pause();
+      return;
+    }
     release.current?.();
     setReading(null);
     const stats = totals.current;
@@ -216,10 +284,15 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
     setMode('saving');
     try {
       const summary: SessionSummary = {
-        id: crypto.randomUUID(), exerciseId: exercise.id, startedAt: stats.startedAt,
-        endedAt: new Date().toISOString(), durationMs: Math.round(stats.durationMs),
-        validRepCount: stats.count, unevaluableRepCount: stats.interrupted,
-        reliableFrameRatio: stats.reliable / stats.frames, source: 'live',
+        id: crypto.randomUUID(),
+        exerciseId: exercise.id,
+        startedAt: stats.startedAt,
+        endedAt: new Date().toISOString(),
+        durationMs: Math.round(stats.durationMs),
+        validRepCount: stats.count,
+        unevaluableRepCount: stats.interrupted,
+        reliableFrameRatio: stats.reliable / stats.frames,
+        source: 'live',
       };
       await createSessionRepository().save(summary);
       return summary.id;
@@ -231,5 +304,23 @@ export function usePracticeSession(exercise: ExerciseConfig, model: PoseModel) {
     }
   }
 
-  return { videoRef, canvasRef, mode, seconds, count, reading, message, start, pause, finish };
+  return {
+    skipTrial: () => trialControl.current?.(),
+    camera,
+    setCamera,
+    devices,
+    trial,
+    setTrial,
+    metrics,
+    videoRef,
+    canvasRef,
+    mode,
+    seconds,
+    count,
+    reading,
+    message,
+    start,
+    pause,
+    finish,
+  };
 }

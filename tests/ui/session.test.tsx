@@ -102,15 +102,15 @@ it('does not combine separate left and right raises into one repetition', async 
   expect(screen.getByText('00')).toBeDefined();
 });
 
-it('cancels a cycle when the right wrist is obscured and counts a fresh cycle', async () => {
+it('retains a cycle through isolated right wrist occlusion and counts the next independently', async () => {
   const push = await startSession();
   for (const degrees of [0, 45, 90]) pose(push, degrees);
   pose(push, 90, 90, .1);
   expect(screen.getByRole('status').textContent).toContain('右手腕');
   for (const degrees of [90, 45, 0]) pose(push, degrees);
-  expect(screen.getByText('00')).toBeDefined();
-  completeRaise(push);
   expect(screen.getByText('01')).toBeDefined();
+  completeRaise(push);
+  expect(screen.getByText('02')).toBeDefined();
 });
 
 it('keeps completed raises across pause and resume in one saved report', async () => {
@@ -170,4 +170,14 @@ it('releases the camera in the background and waits for a manual restart', async
   expect(await createSessionRepository().list()).toEqual([
     expect.objectContaining({ validRepCount: 1 }),
   ]);
+});
+
+it('stops and releases the active camera when leaving the practice page', async () => {
+  const push = await startSession();
+  pose(push, 0);
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await click(/返回练习项目/);
+  expect(screen.queryByRole('button', {name:/暂停/})).toBeNull();
+  expect(camera.stop).toHaveBeenCalledTimes(1);
+  expect(await createSessionRepository().list()).toEqual([]);
 });
