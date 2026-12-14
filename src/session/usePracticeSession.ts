@@ -97,10 +97,10 @@ export function usePracticeSession(
     let averageCost = 0;
     let maskLimit = 384;
     const matte = silhouette();
-    const overlay = createOverlay(canvas, matte);
+    const overlay = createOverlay(canvas, matte, video);
     const detector = createPoseDetector(model);
     detector.useSegmentation?.((t, mask) => {
-      if (view.current.settings.muscles) matte.update(t, mask, maskLimit);
+      if (view.current.settings.muscles || view.current.settings.deep) matte.update(t, mask, maskLimit);
     });
     let watchdog: number | undefined;
     let previousFrame = performance.now();

@@ -59,13 +59,21 @@ it('projects local arm axes continuously through asymmetry, scale changes and lo
 });
 it('suppresses the front atlas when the subject turns away or disappears', () => {
   const f = pose(0, 30);
+  const shoulders = {
+    states: [],
+    regions: preset(2).regions,
+    light: [0, 0],
+    muscles: true,
+    style: preset(2).style,
+    paint: vi.fn(),
+  };
   const c = { save: vi.fn() } as unknown as CanvasRenderingContext2D;
-  anatomy(c, [], true, 1, 1, f);
+  anatomy(c, [], true, 1, shoulders, f);
   f.landmarks[11].z = 1;
-  anatomy(c, project(f), true, 1, 1, f);
+  anatomy(c, project(f), true, 1, shoulders, f);
   f.landmarks[11].z = 0;
   f.landmarks.reverse();
-  anatomy(c, project(f), true, 1, 1, f);
+  anatomy(c, project(f), true, 1, shoulders, f);
   expect(c.save).not.toHaveBeenCalled();
 });
 it('does one inference, synchronously consumes and frees masks even on conversion failure', async () => {

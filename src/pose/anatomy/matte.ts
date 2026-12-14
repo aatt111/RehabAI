@@ -75,3 +75,30 @@ export function silhouette() {
   };
 }
 export type Matte = ReturnType<typeof silhouette>;
+
+// The bundled neutral clip has a dark studio backdrop and no detector mask.
+// This luminance key only applies to the packaged sample, never to camera input.
+export function neutralMatte() {
+  const matte = silhouette();
+  const probe = document.createElement('canvas');
+  const width = (probe.width = 360),
+    height = (probe.height = 280);
+  const ctx = probe.getContext('2d', { willReadFrequently: true });
+  const values = new Float32Array(width * height);
+  const mask = { width, height, getAsFloat32Array: () => values, close() {} };
+  function update(t: number, source: CanvasImageSource) {
+    if (!ctx) return;
+    ctx.drawImage(source, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    for (let i = 0; i < values.length; i++) values[i] = clamp((pixels[i * 4] - 12) / 60);
+    matte.update(t, mask);
+  }
+  return {
+    matte: ctx ? matte : undefined,
+    update,
+    dispose() {
+      matte.dispose();
+      probe.width = 0;
+    },
+  };
+}
