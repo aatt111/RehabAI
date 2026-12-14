@@ -85,7 +85,9 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const running = mode === 'running';
   const idle = mode === 'idle' && !sample;
   const active = running || sample;
-  const clean = !settings.angles && !settings.trail && !settings.bones && !settings.muscles;
+  const focus =
+    settings.regions.cap && settings.style.shoulder > 0 ? '目标肌群示意 · 三角肌中束' : '上肢肌群示意';
+  const clean = !settings.angles && !settings.trail && !settings.bones && !settings.muscles && !settings.deep;
   const visual = sample ? demo?.visual : reading?.visual;
   const saving = mode === 'saving';
 
@@ -222,12 +224,12 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             {idle || guide ? <span className="turn-phone">建议横放手机 · </span> : null}
             {sample
               ? settings.muscles
-                ? '目标肌群示意 · 三角肌中束'
+                ? focus
                 : 'V6.1 · 非摄像头'
               : active && settings.muscles
                 ? reading && !reading.hasMask
                   ? '等待人体轮廓'
-                  : '目标肌群示意 · 三角肌中束'
+                  : focus
                 : model === 'lite'
                   ? '轻量模型'
                   : '完整模型'}
@@ -357,7 +359,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
         </div>
         <small className="practice-note">
           {sample
-            ? '素材已含肩部底色 · 试看片段循环播放'
+            ? '肌肉形态与颜色根据动作姿态模拟，仅供运动教学参考。'
             : idle
               ? '演示练习 · 画面在本机处理，动作参数待验证'
               : '结束后生成本地报告 · 可信状态仅表示画面质量'}

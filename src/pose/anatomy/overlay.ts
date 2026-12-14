@@ -1,3 +1,6 @@
+import { sampleContrast } from './contrast';
+import { muscleDriver } from './muscleDynamics';
+import { shoulderSurface } from './muscleMaterial';
 import type { Matte } from './matte';
 import { anatomy } from './tissue';
 import type { PoseFrame, MotionStage } from '../../types';
@@ -66,7 +69,7 @@ function numbers(c: Pen, position: P, text: string, color: string, s: number, mi
   c.fillText(text, 0, 0);
   c.restore();
 }
-function skeleton(c: Pen, p: Joints, u: number, f: PoseFrame) {
+function skeleton(c: Pen, p: Joints, u: number, f: PoseFrame, composite: boolean) {
   c.lineWidth = u * 0.19;
   c.strokeStyle = mint;
   c.shadowColor = '#072e29';
@@ -84,7 +87,7 @@ function skeleton(c: Pen, p: Joints, u: number, f: PoseFrame) {
     if (p[a] && p[b]) {
       const weak = [a, b].some((i) => (f.landmarks[i]?.visibility ?? 0) < 0.68);
       c.setLineDash(weak ? [u * 0.31, u * 0.22] : []);
-      c.globalAlpha = weak ? 0.58 : 1;
+      c.globalAlpha = weak ? 0.48 : composite ? (a === 11 && b === 12 ? 0.46 : 0.75) : 1;
       line(c, p[a]!, p[b]!);
     }
   }
@@ -123,11 +126,13 @@ function trace(c: Pen, trail: Trail, p: P | undefined, t: number, u: number) {
   }
 }
 
-export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte) {
+export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?: HTMLVideoElement) {
   const history = telemetry();
+  const contrast = sampleContrast(source);
   const trails: Trail[] = [[], []];
-  let last = 0,
-    lift = 0;
+  let last = 0;
+  const drivers = [muscleDriver(), muscleDriver()];
+  let paint: ReturnType<typeof shoulderSurface> | undefined;
   function draw(
     raw: PoseFrame,
     display: PoseFrame,
@@ -155,14 +160,28 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte) {
     const fit = box ? Math.min(box.clientWidth / w, box.clientHeight / h) : 1;
     const font = clamp(11 / (fit || 1), u, u * 1.54);
     if (!last || t - last > 180 || t <= last || !settings.trail) trails.forEach((a) => (a.length = 0));
-    lift +=
-      ((stage === 'holding' ? 1 : stage === 'raising' ? 0.7 : stage === 'returning' ? 0.45 : 0) - lift) *
-      (1 - Math.exp(-Math.max(0, t - last) / 210));
+    const states = drivers.map((driver, i) => driver(raw, p, i, stage));
     last = t;
     c.save();
     c.lineJoin = c.lineCap = 'round';
-    if (settings.muscles && (!matte || matte.current(t)) && p[11] && p[12]) {
-      anatomy(c, p, settings.deep, settings.opacity, lift, raw, matte);
+    if ((settings.muscles || settings.deep) && (!matte || matte.current(t)) && p[11] && p[12]) {
+      paint ??= shoulderSurface();
+      anatomy(
+        c,
+        p,
+        settings.deep,
+        settings.opacity,
+        {
+          states,
+          style: settings.style,
+          paint,
+          regions: settings.regions,
+          muscles: settings.muscles,
+          light: contrast(t, p, settings.adapt && settings.muscles),
+        },
+        raw,
+        matte,
+      );
       matte?.clip(c);
     }
     if (settings.angles && p[11] && p[12]) {
@@ -192,7 +211,7 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte) {
         if (r && data.elbow[i] != null) sector(c, s, e, r, radius * 0.81, color);
       }
     }
-    if (settings.bones) skeleton(c, p, u, raw);
+    if (settings.bones) skeleton(c, p, u, raw, settings.deep || settings.muscles);
     if (settings.angles)
       for (const i of [0, 1]) {
         const s = p[11 + i],
@@ -202,7 +221,7 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte) {
         if (s && data.shoulder[i] != null)
           numbers(
             c,
-            { x: s.x, y: s.y - font * 2.82 },
+            { x: s.x, y: s.y - Math.max(font * 2.82, (other ? length(diff(s, other)) : 0) * 0.31 + font) },
             Math.round(data.shoulder[i]!) + '°',
             sides[i],
             font,

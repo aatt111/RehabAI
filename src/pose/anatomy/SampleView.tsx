@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef, type RefObject } from 'react';
 import type { MotionStage, PoseFrame } from '../../types';
-import clip from '../demo/lateral-raise.mp4?url';
+import clip from './neutral.mp4?url';
 import tracks from '../demo/tracks.json';
+import { neutralMatte } from './matte';
 import { createOverlay } from './overlay';
 import { indices, type LiveMetrics, type Settings } from './geometry';
 
@@ -22,12 +23,14 @@ export default function SampleView({
     if (!c) return;
     const v = document.createElement('video');
     v.muted = true;
+    v.loop = true;
     v.playsInline = true;
     v.src = clip;
     const layer = document.createElement('canvas');
     const w = canvas.width,
       h = canvas.height;
-    let overlay = createOverlay(layer),
+    const clipper = neutralMatte();
+    let overlay = createOverlay(layer, clipper.matte),
       raf = 0,
       last = -1,
       disposed = false;
@@ -35,13 +38,8 @@ export default function SampleView({
       if (disposed) return;
       raf = requestAnimationFrame(frame);
       if (v.readyState < 2 || v.seeking) return;
-      if (v.currentTime >= 8) {
-        v.currentTime = 0;
-        last = -1;
-        overlay = createOverlay(layer);
-        return;
-      }
-      const n = Math.floor(v.currentTime * 30);
+      const n = Math.min(tracks.front.length - 1, Math.floor(v.currentTime * 30));
+      if (n < last) overlay = createOverlay(layer, clipper.matte);
       if (n === last) return;
       last = n;
       const landmarks: PoseFrame['landmarks'] = [];
@@ -54,8 +52,9 @@ export default function SampleView({
         n < 24 ? 'ready' : n < 80 ? 'raising' : n < 115 ? 'holding' : n < 202 ? 'returning' : 'ready';
       const count = Number(n >= 202),
         { settings, mirror } = view.current;
+      if (settings.muscles || settings.deep) clipper.update(f.timestampMs, v);
       const visual = overlay.draw(f, f, [], settings, mirror, stage, count, canvas.parentElement);
-      c!.drawImage(v, 540, 32, w, h, 0, 0, w, h);
+      c!.drawImage(v, 0, 0, w, h);
       c!.drawImage(layer, 0, 0);
       if (n % 3 === 0 || n === 80 || n === 115 || n === 202)
         report({ visual: { ...visual, series: visual.series.slice() }, stage, count });
@@ -92,6 +91,7 @@ export default function SampleView({
       stop();
       v.removeAttribute('src');
       v.load();
+      clipper.dispose();
       layer.width = 0;
     };
   }, [view, report]);

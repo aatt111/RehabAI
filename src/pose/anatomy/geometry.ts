@@ -1,3 +1,4 @@
+import { defaultStyle, type Style } from './muscleDynamics';
 import { visible } from '../framing';
 import type { MotionStage, PoseFrame } from '../../types';
 
@@ -46,7 +47,11 @@ export function observe(p: Joints) {
   };
 }
 
+export const defaultRegions = { cap: true, upper: true, lower: true, chest: true, girdle: true };
+export type Regions = typeof defaultRegions;
 export type Settings = {
+  regions: Regions;
+  adapt: boolean;
   bones: boolean;
   muscles: boolean;
   deep: boolean;
@@ -54,10 +59,13 @@ export type Settings = {
   trail: boolean;
   graph: boolean;
   opacity: number;
+  style: Style;
 };
 export const modes = ['原始', '骨架', '肌群', '透视', '综合'] as const;
 export function preset(i: number, opacity = 0.88): Settings {
   return {
+    regions: defaultRegions,
+    adapt: true,
     bones: i === 1 || i === 4,
     muscles: i >= 2,
     deep: i >= 3,
@@ -65,6 +73,7 @@ export function preset(i: number, opacity = 0.88): Settings {
     trail: i === 4,
     graph: i === 4,
     opacity,
+    style: defaultStyle,
   };
 }
 
