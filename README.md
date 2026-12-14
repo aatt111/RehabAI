@@ -28,7 +28,15 @@ npm test
 npm run build
 ```
 
-`npm test` 为非交互执行。构建输出在 dist。采用 BrowserRouter，部署服务必须将不存在的业务路径回退到 index.html；例如 Nginx 使用 `try_files $uri $uri/ /index.html;`。不要把此规则用于静态资源错误的长期掩盖。
+`npm test` 为非交互执行。构建输出在 dist。应用采用 HashRouter，GitHub Pages 上的页面链接形如 `https://aatt111.github.io/RehabAI/#/session/bilateral-raise`。`#` 后的路径由浏览器处理，刷新页面不依赖服务器的路由回退；旧的无 `#` 业务链接需要改为新格式。
+
+## GitHub Pages 自动部署
+
+仓库已启用 GitHub Pages，网址为 [https://aatt111.github.io/RehabAI/](https://aatt111.github.io/RehabAI/)，当前仍由 `gh-pages` 分支提供内容。首次使用本工作流前，仓库管理员需在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions**。无需购买域名或添加部署密钥；工作流使用仓库自带的 `GITHUB_TOKEN` 发布。请确认仓库的 Actions 已启用，且 `github-pages` 环境允许 `main` 分支部署。
+
+部署工作流位于 `.github/workflows/deploy-pages.yml`。它合入 `main` 后，后续每次 `main` 更新都会自动执行；也可以在 **Actions → Deploy RehabAI to GitHub Pages → Run workflow** 中选 `main` 手动触发。功能分支上的改动和 PR 本身不会发布。工作流使用 Node 24.21.0 和锁文件执行 `npm ci`，依次运行 lint、测试，下载固定版本的 MediaPipe 资源，设置 `GITHUB_PAGES=true` 构建并校验 `dist`，检查通过后发布到 Pages。部署记录与失败日志在 Actions 中查看。完成首次发布后，原有 `gh-pages` 分支无需再手工更新。
+
+部署后的页面从 `/RehabAI/` 加载脚本、样式、图标、演示视频和 MediaPipe 模型。若页面空白或资源返回 404，先确认访问的是带 `/RehabAI/` 的地址、Pages 来源为 GitHub Actions、最新工作流成功，再刷新浏览器缓存。若模型下载失败，检查 Actions 日志中 npm registry 和 Google Storage 的网络请求，网络恢复后重跑工作流。手机摄像头需使用上述 HTTPS 地址，并在浏览器中允许摄像头权限；本地历史仅保存在当前设备的浏览器中。
 
 开发服务器监听局域网。电脑可在 `http://localhost:5173` 点击实时练习并允许摄像头。手机访问电脑的普通 HTTP 局域网地址通常无法开启摄像头；真机使用请将网站部署到 HTTPS 地址，再用手机 Safari/Chrome 打开并允许摄像头。摄像头 API 仅可在安全上下文中使用，详见 [MDN getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)。本页面支持窄屏布局，但还需在目标手机上验证实际帧率、发热和识别质量。
 
