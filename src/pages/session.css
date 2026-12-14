@@ -204,6 +204,7 @@
   min-height: 64px;
 }
 .practice-feedback:hover { background: #d7eee3; }
+.practice-angle-reference { block-size: 1.4em; line-height: 1.4; margin: 0; color: var(--ash, #456079); font-size: 1rem; }
 .practice-feedback[data-alert="true"] { color: #774616; background: #fff0d8; }
 .practice-actions button { padding: 0 8px; min-height: 54px; font-size: 17px; border-radius: 15px; }
 .practice-actions .practice-end { background: #fff; color: #a23d35; border-color: #eacac5; }

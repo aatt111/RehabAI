@@ -15,9 +15,13 @@ export interface SideRaiseOptions {
   minVectorPx: number;
 }
 
+export const raiseCountEntryDeg = 70;
+export const raiseCountExitDeg = 60;
+export const raiseReadyMaxDeg = 25;
+
 const defaults: SideRaiseOptions = {
-  side: 'left', readyMaxDeg: 25, departMinDeg: 35,
-  targetEnterDeg: 70, targetExitDeg: 60,
+  side: 'left', readyMaxDeg: raiseReadyMaxDeg, departMinDeg: 35,
+  targetEnterDeg: raiseCountEntryDeg, targetExitDeg: raiseCountExitDeg,
   confirmationFrames: 2, smoothingWindow: 3, maxGapMs: 500, minVectorPx: 5,
 };
 

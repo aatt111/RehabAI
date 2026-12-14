@@ -9,19 +9,25 @@ import { createPoseDetector, type PoseModel } from '../pose';
 import { openFrontCamera, stopCamera } from '../pose/camera';
 import type { CameraOptions } from '../pose/captureOptions';
 import { observeArm } from '../pose/preview/observations';
+import { createSessionRecorder } from '../analysis/recorder';
+import { resolveAngleTarget } from '../analysis/angleTarget';
+import type { AngleTarget } from '../analysis/types';
+import { createLiveAngleFeedback, type LiveAngleFeedback } from '../analysis/liveAngleFeedback';
 import { createSessionRepository } from '../storage';
 import type { ExerciseConfig, SessionSummary } from '../types';
 
 type Mode = 'idle' | 'opening' | 'running' | 'paused' | 'saving';
 
 interface Reading extends PracticeSample {
+  angleFeedback?: LiveAngleFeedback;
   observations: string[];
   visual: LiveMetrics;
   hasMask: boolean;
 }
 
-function newTotals() {
+function newTotals(angleTarget: AngleTarget) {
   return {
+    angleTarget,
     startedAt: '',
     durationMs: 0,
     count: 0,
@@ -29,6 +35,7 @@ function newTotals() {
     reliable: 0,
     interrupted: 0,
     hasMotionData: false,
+    recorder: createSessionRecorder(),
   };
 }
 
@@ -52,7 +59,8 @@ export function usePracticeSession(
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [metrics, setMetrics] = useState(createDiagnostics);
   const trialControl = useRef<(() => void) | undefined>(undefined);
-  const totals = useRef(newTotals());
+  const [angleTarget] = useState(() => resolveAngleTarget(exercise.guidanceTargetDeg));
+  const totals = useRef(newTotals(angleTarget));
   const release = useRef<(() => void) | null>(null);
   const saving = useRef(false);
   const [mode, setMode] = useState<Mode>('idle');
@@ -106,6 +114,7 @@ export function usePracticeSession(
     let previousFrame = performance.now();
 
     const tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+    const liveAngles = createLiveAngleFeedback(stats.angleTarget);
     trialControl.current = tracker.skipTrial;
     const display = createDisplayFilter();
     const diagnostics = createDiagnostics();
@@ -125,7 +134,10 @@ export function usePracticeSession(
       release.current = null;
       cancelFrame?.();
       window.clearInterval(clock);
-      if (segmentStart !== undefined) stats.durationMs += performance.now() - segmentStart;
+      if (segmentStart !== undefined) {
+        stats.durationMs += performance.now() - segmentStart;
+        stats.recorder.endSegment(stats.durationMs);
+      }
       stopCamera(stream);
       video.pause();
       video.srcObject = null;
@@ -158,6 +170,9 @@ export function usePracticeSession(
             if (motion.valid && sample.state !== 'LOST') stats.hasMotionData = true;
             if (sample.cancelled) stats.interrupted++;
             stats.count = previousCount + motion.repCount;
+            stats.recorder.push(frame.timestampMs, motion, reliability.status, stats.count, sample.cancelled);
+          } else if (sample.guide === 'steady' && !sample.trial) {
+            stats.recorder.prime(frame.timestampMs, motion, reliability.status);
           }
           previousFrame = performance.now();
           const hidden = [15, 16].filter(
@@ -182,7 +197,15 @@ export function usePracticeSession(
           averageCost = 0.94 * averageCost + 0.06 * (performance.now() - begin);
           if (averageCost > 42) maskLimit = 240;
           else if (averageCost < 32) maskLimit = 384;
-          const key = [motion.stage, motion.repCount, motion.waitingFor, sample.guide, sample.hint].join('/');
+          const canShowAngles = calibrated && !sample.guide && !sample.trial && !motion.outOfSync &&
+            motion.valid && sample.angleQuality.status === 'reliable' &&
+            (sample.state === 'TRACKING' || sample.state === 'DEGRADED');
+          const angleFeedback = liveAngles(canShowAngles ? {
+            stage: motion.stage, timeMs: frame.timestampMs,
+            left: motion.leftAngleDeg, right: motion.rightAngleDeg,
+          } : undefined);
+          const key = [motion.stage, motion.repCount, motion.waitingFor, sample.guide, sample.hint,
+            Boolean(angleFeedback), angleFeedback?.instruction].join('/');
           if (now - lastRender >= (averageCost > 42 ? 180 : 100) || key !== lastKey) {
             lastRender = now;
             lastKey = key;
@@ -196,6 +219,7 @@ export function usePracticeSession(
             );
             setReading({
               ...sample,
+              angleFeedback,
               observations,
               visual: { ...visual, series: visual.series.slice() },
               hasMask: matte.current(frame.timestampMs),
@@ -252,8 +276,8 @@ export function usePracticeSession(
       setMessage('');
       setMode('running');
       watchdog = window.setInterval(() => {
-        if (performance.now() - previousFrame > 450 && canvas.width) {
-          canvas.width = 0;
+        if (performance.now() - previousFrame > 450) {
+          if (canvas.width) canvas.width = 0;
           setReading(null);
         }
       }, 200);
@@ -273,7 +297,7 @@ export function usePracticeSession(
     setReading(null);
     const stats = totals.current;
     if (!stats.hasMotionData) {
-      totals.current = newTotals();
+      totals.current = newTotals(angleTarget);
       setSeconds(0);
       setMode('idle');
       setMessage('未识别到可分析的姿态，本次未保存。请调整站位后重试。');
@@ -293,6 +317,7 @@ export function usePracticeSession(
         unevaluableRepCount: stats.interrupted,
         reliableFrameRatio: stats.reliable / stats.frames,
         source: 'live',
+        analysis: { ...stats.recorder.report(), angleTarget: stats.angleTarget },
       };
       await createSessionRepository().save(summary);
       return summary.id;
@@ -305,6 +330,7 @@ export function usePracticeSession(
   }
 
   return {
+    angleTarget,
     skipTrial: () => trialControl.current?.(),
     camera,
     setCamera,

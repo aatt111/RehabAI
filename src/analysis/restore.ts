@@ -1,0 +1,51 @@
+import { summarize } from './statistics';
+import { isAngleTarget } from './angleTarget';
+import type { AngleSample, QualitySpan, Repetition, SessionAnalysis } from './types';
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const nullable = (value: unknown) => value === null || finite(value);
+const pair = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(nullable);
+const qualities = ['reliable', 'limited', 'invalid'];
+const stages = ['ready', 'raising', 'holding', 'returning', 'unknown'];
+
+function sample(value: unknown): value is AngleSample {
+  return record(value) && finite(value.timeMs) && value.timeMs >= 0 && pair(value.angles) && nullable(value.angleDifference) &&
+    stages.includes(String(value.stage)) && nullable(value.repetition) &&
+    qualities.includes(String(value.quality)) && finite(value.run);
+}
+
+function span(value: unknown): value is QualitySpan {
+  return record(value) && finite(value.startMs) && finite(value.endMs) &&
+    value.startMs >= 0 && value.endMs > value.startMs && [...qualities, 'gap'].includes(String(value.quality));
+}
+
+function repetition(value: unknown): value is Repetition {
+  return record(value) && finite(value.id) && finite(value.number) && finite(value.startMs) && finite(value.endMs) &&
+    value.startMs >= 0 && value.endMs >= value.startMs && typeof value.completed === 'boolean' &&
+    typeof value.evaluable === 'boolean' && typeof value.completePhases === 'boolean' &&
+    typeof value.hasUnavailableIntervals === 'boolean' &&
+    Array.isArray(value.reasons) && value.reasons.every(reason => typeof reason === 'string') &&
+    ['startAngles', 'peaks', 'amplitudes', 'raisingSpeed', 'returningSpeed'].every(key => pair(value[key])) &&
+    ['peakDifference', 'meanAngleDifference', 'raisingMs', 'topMs', 'returningMs', 'reliableRatio']
+      .every(key => nullable(value[key])) && value.holdingMs === null && finite(value.angleCoverage);
+}
+
+export function restoreAnalysis(value: unknown): SessionAnalysis | undefined {
+  if (!record(value) || value.version !== 1 || !record(value.frames) ||
+    !Array.isArray(value.samples) || !value.samples.every(sample) ||
+    !Array.isArray(value.spans) || !value.spans.every(span) ||
+    !Array.isArray(value.repetitions) || !value.repetitions.every(repetition)) return undefined;
+  const { samples, spans, repetitions } = value;
+  if (samples.some((item, i) => i > 0 && item.timeMs < samples[i - 1].timeMs)) return undefined;
+  const { reliable, limited, invalid } = value.frames;
+  if (!finite(reliable) || !finite(limited) || !finite(invalid) ||
+    ![reliable, limited, invalid].every(count => Number.isSafeInteger(count) && count >= 0)) return undefined;
+  return {
+    version: 1, samples, spans, repetitions,
+    frames: { reliable, limited, invalid }, statistics: summarize(repetitions),
+    ...(isAngleTarget(value.angleTarget) ? { angleTarget: value.angleTarget } : {}),
+  };
+}

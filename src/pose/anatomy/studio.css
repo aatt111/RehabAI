@@ -46,16 +46,30 @@
 }
 .studio .practice-panel {
   min-height: 0;
-  align-content: start;
-  grid-auto-rows: max-content;
+  grid-template-rows: minmax(0, 1fr) auto;
   background: #11252a;
   border: 1px solid var(--edge);
   border-radius: 22px;
   padding: clamp(12px, 2vw, 24px);
-  overflow: auto;
+  overflow: hidden;
+}
+.practice-panel-content, .practice-panel-controls {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: inherit;
+  min-width: 0;
+}
+.practice-panel-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: #3b5a5e transparent;
 }
+.practice-panel-content:focus-visible { outline: 2px solid var(--aqua); outline-offset: -2px; }
 .studio .motion-title,
 .motion-plot header,
 .layer-dialog form {
@@ -126,6 +140,16 @@
 }
 .studio .practice-values > :nth-child(2) dd {
   font-size: 16px;
+}
+.studio .practice-values dd.practice-angle-delta {
+  block-size: 1.4em;
+  min-height: 0;
+  line-height: 1.4;
+  margin: 0;
+  color: var(--ash);
+  font-size: .94rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .studio .practice-feedback {
   background: #143637;
@@ -272,6 +296,27 @@
   fill: #88a9a9;
   font: 11px system-ui;
 }
+.motion-count-zone { fill: #67dec61b; }
+.motion-ready-zone { fill: #a7b8ff15; }
+.motion-zone-line { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.motion-target-line { stroke: #9ce8da; }
+.motion-descent-line { stroke: #e9c08c; stroke-dasharray: 5 4; }
+.motion-ready-line { stroke: #b5c4fa; stroke-dasharray: 2 3; }
+.motion-zone-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0;
+  font-size: .82rem;
+  color: #cee2e4;
+}
+.motion-zone-key li { display: inline-flex; align-items: center; gap: 4px; }
+.motion-zone-key li::before { content: ""; width: 12px; border-top: 2px var(--key-style) var(--key-color); }
+.motion-target-key { --key-style: solid; --key-color: #9ce8da; }
+.motion-descent-key { --key-style: dashed; --key-color: #e9c08c; }
+.motion-ready-key { --key-style: dotted; --key-color: #b5c4fa; }
 .motion-analysis summary {
   cursor: pointer;
   color: #d8e9e7;
@@ -295,9 +340,6 @@
 @media (min-width: 900px) {
   .practice.studio {
     grid-template-columns: minmax(0, 1fr) clamp(370px, 33vw, 446px);
-  }
-  .studio .practice-panel {
-    align-content: safe center;
   }
 }
 @media (max-width: 1060px) {
@@ -400,7 +442,7 @@
 }
 @media (orientation: portrait) and (max-width: 899px) {
   .studio .practice-panel {
-    max-height: 43dvh;
+    block-size: 46dvh;
   }
   .studio .practice-actions button svg {
     display: none;
@@ -408,6 +450,22 @@
   .studio .practice-view {
     border-radius: 14px;
   }
+}
+
+.studio .practice-panel-controls .practice-feedback {
+  font-size: clamp(1.05rem, 2vw, 1.28rem);
+  line-height: 1.35;
+  block-size: calc(4.05em + 12px);
+  padding-block: 6px;
+}
+.studio .practice-feedback [role='status'] {
+  min-width: 0;
+  max-block-size: 4.05em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .studio .practice-panel-controls .practice-feedback { font-size: 1rem; }
 }
 @media (orientation: landscape) and (max-height: 540px) {
   .practice.studio {

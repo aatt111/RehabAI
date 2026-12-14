@@ -1,3 +1,5 @@
+import type { SessionAnalysis } from '../analysis/types';
+
 export interface Landmark { x: number; y: number; z: number; visibility?: number }
 export interface PoseFrame {
   timestampMs: number;
@@ -18,10 +20,12 @@ export interface SessionSummary {
   id: string; exerciseId: string; startedAt: string; endedAt: string;
   durationMs: number; validRepCount: number; unevaluableRepCount: number;
   reliableFrameRatio: number | null; source: 'live' | 'demo';
+  analysis?: SessionAnalysis;
 }
 export interface ExerciseConfig {
   id: string; name: string; description: string;
   requiredLandmarkIndices: number[]; reviewStatus: 'pending' | 'reviewed';
+  guidanceTargetDeg?: number;
 }
 export interface PoseDetector {
   initialize(): Promise<void>;

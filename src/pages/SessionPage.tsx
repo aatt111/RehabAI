@@ -2,10 +2,11 @@ import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraGuide from '../components/CameraGuide';
 import { bilateralRaise, exercises, legacyArmId } from '../config';
-import type { BilateralResult } from '../motion';
+import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg, type BilateralResult } from '../motion';
 import type { PoseModel } from '../pose';
 import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
+import { targetName } from '../analysis/angleTarget';
 import type { ExerciseConfig, MotionStage } from '../types';
 import { CaptureSettings, CaptureDiagnostics } from './CaptureTools';
 import { instruction } from '../pose/framing';
@@ -90,6 +91,8 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const clean = !settings.angles && !settings.trail && !settings.bones && !settings.muscles && !settings.deep;
   const visual = sample ? demo?.visual : reading?.visual;
   const saving = mode === 'saving';
+  const angleFeedback = running && !sample ? reading?.angleFeedback : undefined;
+  const reference = targetName(session.angleTarget);
 
   useLayoutEffect(() => {
     if (window.scrollY) window.scrollTo(0, 0);
@@ -130,7 +133,10 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
     if (!reading) return '等待识别，请保持上半身入画';
     if (guide) return instruction(guide, mirror);
     if (reading.hint) return reading.hint;
-    if (held) return phaseHints[reading.motion.stage];
+    if (held) return '正在恢复识别，请保持肩、肘和髋入画';
+    if (angleFeedback?.remaining) return angleFeedback.instruction || '双臂继续向两侧抬起';
+    if (!reading.motion.valid && reading.angleQuality.status !== 'reliable')
+      return '请让肩、肘和髋入画，等待识别';
     return motionHint(reading.motion);
   }
 
@@ -239,131 +245,146 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
       </div>
 
       <div className="practice-panel">
-        <div className="motion-title">
-          <span>{active ? '运动分析' : '练习准备'}</span>
-          <small>{sample ? '模型投影' : active ? '摄像头投影' : '正面机位'}</small>
-        </div>
-        {idle ? (
-          <fieldset className="practice-options">
-            <legend>识别模型</legend>
-            <div>
-              {(['full', 'lite'] as const).map((value) => (
-                <button key={value} aria-pressed={model === value} onClick={() => setModel(value)}>
-                  {value === 'full' ? '完整 · Full' : '轻量 · Lite'}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        ) : (
-          <dl className="practice-values">
-            <div>
-              <dt>有效次数</dt>
-              <dd>{String(sample ? (demo?.count ?? 0) : count).padStart(2, '0')}</dd>
-            </div>
-            <div>
-              <dt>当前阶段</dt>
-              <dd>{phase}</dd>
-            </div>
-            <div>
-              <dt>左肩角度</dt>
-              <dd>{degrees(visual?.shoulder[0])}</dd>
-            </div>
-            <div>
-              <dt>右肩角度</dt>
-              <dd>{degrees(visual?.shoulder[1])}</dd>
-            </div>
-          </dl>
-        )}
-
-        {active && <Analysis visual={visual} graph={settings.graph} mirror={mirror} />}
-        {idle && (
-          <div className="studio-tip">
-            <strong>三角肌中束</strong>
-            <p>选择下方视图，观察肩部、胸廓与双臂的运动。角度来自二维投影，肌群颜色仅供示意。</p>
-            <button
-              className="try-visual"
-              onClick={() => {
-                setDemo(null);
-                setSample(true);
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M8 5l11 7-11 7Z" />
-              </svg>
-              免摄像头预览
-            </button>
+        <div className="practice-panel-content" role="region" aria-label="练习数据" tabIndex={0}>
+          <div className="motion-title">
+            <span>{active ? '运动分析' : '练习准备'}</span>
+            <small>{sample ? '模型投影' : active ? '摄像头投影' : '正面机位'}</small>
           </div>
-        )}
-        <button
-          className="practice-feedback"
-          data-alert={Boolean((message && !opening) || (reading?.state === 'LOST' && !guide))}
-          aria-haspopup="dialog"
-          onClick={() => details.current?.showModal()}
-        >
-          <span role="status">{feedback()}</span>
-          <svg viewBox="0 0 24 24" aria-label="识别说明">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 11v5m0-9v.5" />
-          </svg>
-        </button>
-        <div className="practice-actions">
+          {idle ? (
+            <fieldset className="practice-options">
+              <legend>识别模型</legend>
+              <div>
+                {(['full', 'lite'] as const).map((value) => (
+                  <button key={value} aria-pressed={model === value} onClick={() => setModel(value)}>
+                    {value === 'full' ? '完整 · Full' : '轻量 · Lite'}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ) : (
+            <dl className="practice-values">
+              <div>
+                <dt>有效次数</dt>
+                <dd>{String(sample ? (demo?.count ?? 0) : count).padStart(2, '0')}</dd>
+              </div>
+              <div>
+                <dt>当前阶段</dt>
+                <dd>{phase}</dd>
+              </div>
+              <div>
+                <dt>左肩角度</dt>
+                <dd>{degrees(sample ? visual?.shoulder[0] : angleFeedback?.angles[0])}</dd>
+                <dd className="practice-angle-delta" aria-hidden={!angleFeedback?.remaining}>
+                  {angleFeedback?.remaining && (angleFeedback.remaining[0] ? `还差 ${angleFeedback.remaining[0]}°` : '已达到')}
+                </dd>
+              </div>
+              <div>
+                <dt>右肩角度</dt>
+                <dd>{degrees(sample ? visual?.shoulder[1] : angleFeedback?.angles[1])}</dd>
+                <dd className="practice-angle-delta" aria-hidden={!angleFeedback?.remaining}>
+                  {angleFeedback?.remaining && (angleFeedback.remaining[1] ? `还差 ${angleFeedback.remaining[1]}°` : '已达到')}
+                </dd>
+              </div>
+            </dl>
+          )}
+          {running && !sample && <p className="practice-angle-reference" aria-hidden={!angleFeedback?.remaining}>
+            {angleFeedback?.remaining && `${reference}${session.angleTarget.source === 'counting' ? '下限' : ''} ${session.angleTarget.degrees}°`}
+          </p>}
+
+          {active && <Analysis visual={visual} graph={settings.graph} mirror={mirror} countingZones={running && !sample ? {
+            target: raiseCountEntryDeg, descent: raiseCountExitDeg, ready: reading?.readyMaxDeg ?? raiseReadyMaxDeg,
+          } : undefined} />}
           {idle && (
-            <button onClick={start}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="2" y="5" width="14" height="14" rx="3" />
-                <path d="m16 10 6-4v12l-6-4" />
-              </svg>
-              开启摄像头并开始
-            </button>
-          )}
-          {idle && exercise.id === bilateralRaise.id && <RaiseDemoButton onCapture={start} />}
-          {sample && (
-            <>
+            <div className="studio-tip">
+              <strong>三角肌中束</strong>
+              <p>选择下方视图，观察肩部、胸廓与双臂的运动。角度来自二维投影，肌群颜色仅供示意。</p>
               <button
+                className="try-visual"
                 onClick={() => {
-                  setSample(false);
                   setDemo(null);
+                  setSample(true);
                 }}
               >
-                退出预览
-              </button>
-              <button
-                onClick={() => {
-                  setSample(false);
-                  setDemo(null);
-                  void start();
-                }}
-              >
-                开启摄像头
-              </button>
-            </>
-          )}
-          {opening && <button onClick={() => pause()}>取消连接</button>}
-          {(running || paused) && (
-            <>
-              <button onClick={paused ? start : () => pause()}>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={paused ? 'M7 4v16l13-8Z' : 'M8 5v14M16 5v14'} />
+                  <path d="M8 5l11 7-11 7Z" />
                 </svg>
-                {paused ? '继续练习' : '暂停'}
+                免摄像头预览
               </button>
-              <button className="practice-end" onClick={finish}>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="5" y="5" width="14" height="14" rx="2" />
-                </svg>
-                结束练习
-              </button>
-            </>
+            </div>
           )}
-          {saving && <button disabled>正在保存…</button>}
         </div>
-        <small className="practice-note">
-          {sample
-            ? '肌肉形态与颜色根据动作姿态模拟，仅供运动教学参考。'
-            : idle
-              ? '演示练习 · 画面在本机处理，动作参数待验证'
-              : '结束后生成本地报告 · 可信状态仅表示画面质量'}
-        </small>
+        <div className="practice-panel-controls">
+          <button
+            className="practice-feedback"
+            data-alert={Boolean((message && !opening) || (reading?.state === 'LOST' && !guide))}
+            aria-haspopup="dialog"
+            onClick={() => details.current?.showModal()}
+          >
+            <span role="status">{feedback()}</span>
+            <svg viewBox="0 0 24 24" aria-label="识别说明">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5m0-9v.5" />
+            </svg>
+          </button>
+          <div className="practice-actions">
+            {idle && (
+              <button onClick={start}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="5" width="14" height="14" rx="3" />
+                  <path d="m16 10 6-4v12l-6-4" />
+                </svg>
+                开启摄像头并开始
+              </button>
+            )}
+            {idle && exercise.id === bilateralRaise.id && <RaiseDemoButton onCapture={start} />}
+            {sample && (
+              <>
+                <button
+                  onClick={() => {
+                    setSample(false);
+                    setDemo(null);
+                  }}
+                >
+                  退出预览
+                </button>
+                <button
+                  onClick={() => {
+                    setSample(false);
+                    setDemo(null);
+                    void start();
+                  }}
+                >
+                  开启摄像头
+                </button>
+              </>
+            )}
+            {opening && <button onClick={() => pause()}>取消连接</button>}
+            {(running || paused) && (
+              <>
+                <button onClick={paused ? start : () => pause()}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={paused ? 'M7 4v16l13-8Z' : 'M8 5v14M16 5v14'} />
+                  </svg>
+                  {paused ? '继续练习' : '暂停'}
+                </button>
+                <button className="practice-end" onClick={finish}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="5" y="5" width="14" height="14" rx="2" />
+                  </svg>
+                  结束练习
+                </button>
+              </>
+            )}
+            {saving && <button disabled>正在保存…</button>}
+          </div>
+          <small className="practice-note">
+            {sample
+              ? '肌肉形态与颜色根据动作姿态模拟，仅供运动教学参考。'
+              : idle
+                ? '演示练习 · 画面在本机处理，动作参数待验证'
+                : '结束后生成本地报告 · 可信状态仅表示画面质量'}
+          </small>
+        </div>
       </div>
 
       <dialog ref={details} className="practice-details" aria-labelledby="practice-title">
