@@ -1,4 +1,5 @@
 import type { SessionRepository, SessionSummary } from '../types';
+import { restoreAnalysis } from '../analysis/restore';
 
 const key = 'rehabai.sessions.v1';
 
@@ -12,7 +13,10 @@ function read(): SessionSummary[] {
       typeof item.durationMs === 'number' && typeof item.validRepCount === 'number' &&
       typeof item.unevaluableRepCount === 'number' &&
       (item.reliableFrameRatio === null || typeof item.reliableFrameRatio === 'number') &&
-      (item.source === 'live' || item.source === 'demo'));
+      (item.source === 'live' || item.source === 'demo')).map(({ analysis, ...summary }) => {
+        const restored = summary.source === 'live' ? restoreAnalysis(analysis) : undefined;
+        return restored ? { ...summary, analysis: restored } : summary;
+      });
   } catch {
     return [];
   }

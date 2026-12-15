@@ -199,10 +199,13 @@ export function Layers({ settings, set }: { settings: Settings; set: (s: Setting
   );
 }
 
-function Plot({ visual }: { visual?: LiveMetrics }) {
+type CountingZones = { target: number; descent: number; ready: number };
+
+function Plot({ visual, countingZones }: { visual?: LiveMetrics; countingZones?: CountingZones }) {
   const samples = visual?.series ?? [],
     now = samples.at(-1)?.t ?? 0;
   const max = samples.some((s) => s.v.some((a) => a !== null && a > 120)) ? 180 : 120;
+  const y = (angle: number) => 94 - (angle * 84) / max;
   return (
     <section className="motion-plot">
       <header>
@@ -212,17 +215,24 @@ function Plot({ visual }: { visual?: LiveMetrics }) {
         <span>右肩</span>
       </header>
       <svg viewBox="0 0 330 104" role="img" aria-label="左右肩投影角度变化">
+        {countingZones && <>
+          <desc>{`计次目标区从 ${countingZones.target} 度开始，降到 ${countingZones.descent} 度进入放下阶段，双臂回到 ${countingZones.ready} 度以内完成计次。`}</desc>
+          <rect className="motion-count-zone" x="34" y={y(max)} width="294" height={y(countingZones.target) - y(max)} />
+          <rect className="motion-ready-zone" x="34" y={y(countingZones.ready)} width="294" height={y(0) - y(countingZones.ready)} />
+        </>}
         {[0, max / 2, max].map((v) => (
           <g key={v}>
-            <text x="1" y={97 - (v * 84) / max}>
+            <text x="1" y={y(v) + 3}>
               {v}°
             </text>
-            <path d={'M34 ' + (94 - (v * 84) / max) + ' H328'} stroke="#b6e1da35" strokeDasharray="3 4" />
+            <path d={'M34 ' + y(v) + ' H328'} stroke="#b6e1da35" strokeDasharray="3 4" />
           </g>
         ))}
+        {countingZones && (['target', 'descent', 'ready'] as const).map(line =>
+          <line key={line} className={`motion-zone-line motion-${line}-line`}
+            x1="34" x2="328" y1={y(countingZones[line])} y2={y(countingZones[line])} />)}
         {sides.map((color, i) => {
           let move = true;
-          const y = (a: number) => 94 - (a * 84) / max;
           const d = samples
             .map(({ t, v }) => {
               const value = v[i];
@@ -251,6 +261,11 @@ function Plot({ visual }: { visual?: LiveMetrics }) {
           );
         })}
       </svg>
+      {countingZones && <ul className="motion-zone-key" aria-label="计次角度参考">
+        <li className="motion-target-key">计次目标 ≥ {countingZones.target}°</li>
+        <li className="motion-descent-key">进入放下 ≤ {countingZones.descent}°</li>
+        <li className="motion-ready-key">回到起点 ≤ {Number(countingZones.ready.toFixed(1))}°</li>
+      </ul>}
     </section>
   );
 }
@@ -260,15 +275,17 @@ export function Analysis({
   visual,
   graph,
   mirror,
+  countingZones,
 }: {
   visual?: LiveMetrics;
   graph: boolean;
   mirror: boolean;
+  countingZones?: CountingZones;
 }) {
   const signed = (a?: number | null) => degrees(a == null ? a : a * (mirror ? -1 : 1));
   return (
     <div className="motion-analysis">
-      {graph && <Plot visual={visual} />}
+      {graph && <Plot visual={visual} countingZones={countingZones} />}
       <details
         open={
           typeof window.matchMedia === 'function' &&

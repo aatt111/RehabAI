@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { bilateralRaise, exerciseName, practicePath } from '../config';
 import type { SessionSummary } from '../types';
 import { createSessionRepository } from '../storage';
+import { AnalysisReport } from './AnalysisReport';
 
 function duration(ms: number) {
   const seconds = Math.floor(ms / 1000);
@@ -29,9 +30,10 @@ export default function ReportPage() {
   if (!loaded) return <section className="panel"><p>正在读取本地练习记录…</p></section>;
   if (!summary) return <section className="panel"><p className="eyebrow">练习报告</p><h1>没有找到这条记录</h1><p>记录可能已在浏览器中清除，或来自另一台设备。</p><Link className="button" to="/history">返回个人记录</Link></section>;
   return <div className="content-page report-page"><p className="eyebrow">练习报告 · {summary.source === 'live' ? '真实摄像头会话' : '演示数据'}</p><h1>本次练习</h1><p className="lead">{exerciseName(summary.exerciseId)} · {new Date(summary.startedAt).toLocaleString()}</p>
+    {summary.analysis ? <AnalysisReport key={summary.id} data={summary.analysis} count={summary.validRepCount} duration={summary.durationMs} /> : <>
     <div className="report-highlight"><div><span>有效计数</span><strong>{summary.validRepCount}</strong><small>次</small></div><div><span>练习时长</span><strong>{duration(summary.durationMs)}</strong></div></div>
     <section className="report-section"><h2>识别数据</h2><div className="report-stats"><div><span>可信帧占比</span><strong>{summary.reliableFrameRatio === null ? '—' : `${Math.round(summary.reliableFrameRatio * 100)}%`}</strong></div><div><span>中断周期估算</span><strong>{summary.unevaluableRepCount}</strong></div><div><span>数据来源</span><strong>{summary.source === 'live' ? '摄像头实时识别' : '演示数据'}</strong></div></div>
-      <p className="muted">“可信帧占比”表示关键点通过当前工程质量检查的帧比例，不代表动作规范或练习效果。“中断周期估算”记录进行中遇到无效画面的周期，不等同于未评价次数。当前没有计算动作幅度曲线、节奏质量或动作标准评分。</p></section>
+      <p className="muted">此记录没有保存运动时序数据，仍可查看原有的次数、时长和识别统计。</p></section></>}
     <div className="actions"><Link className="button" to={practicePath}>{summary.exerciseId === bilateralRaise.id ? '再练一次' : '开始双臂练习'}</Link><Link className="button secondary" to="/history">查看个人记录</Link></div>
   </div>;
 }

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../../src/App';
+import { bilateralRaise } from '../../src/config';
 import { createSessionRepository } from '../../src/storage';
 import type { PoseFrame } from '../../src/types';
 
@@ -100,6 +101,116 @@ it('does not combine separate left and right raises into one repetition', async 
   for (const degrees of cycle) pose(push, degrees, 0);
   for (const degrees of cycle) pose(push, 0, degrees);
   expect(screen.getByText('00')).toBeDefined();
+});
+
+it('shows anatomical angles and stable shortfalls, then clears them when lowering or losing the pose', async () => {
+  const push = await startSession();
+  const plot = screen.getByRole('img', { name: '左右肩投影角度变化' });
+  expect(plot.querySelectorAll('.motion-zone-line')).toHaveLength(3);
+  expect(plot.querySelector('.motion-count-zone')).not.toBeNull();
+  expect(screen.getByText('计次目标 ≥ 70°')).toBeDefined();
+  expect(screen.getByText('进入放下 ≤ 60°')).toBeDefined();
+  expect(screen.getByText('回到起点 ≤ 25°')).toBeDefined();
+  pose(push, 0);
+  pose(push, 63, 58);
+  const left = screen.getByText('左肩角度').parentElement!;
+  const right = screen.getByText('右肩角度').parentElement!;
+  expect(left.textContent).toContain('63°还差 7°');
+  expect(right.textContent).toContain('58°还差 12°');
+  expect(screen.getByText('计次区下限 70°')).toBeDefined();
+  expect(screen.getByRole('status').textContent).toBe('双臂继续向两侧抬起');
+  pose(push, 63, 58);
+  expect(screen.getByRole('status').textContent).toMatch(/^右臂距计次区更远/);
+  await click(/镜像开/);
+  expect(right.textContent).toContain('58°');
+
+  push([]);
+  expect(screen.queryByText('计次区下限 70°')).toBeNull();
+  expect(right.textContent).toContain('—');
+  expect(screen.getByRole('status').textContent).not.toContain('还差');
+  for (let i = 0; i < 2; i++) pose(push, 63, 58);
+  expect(right.textContent).toContain('58°还差 12°');
+
+  pose(push, 82, 80);
+  for (let i = 0; i < 2; i++) pose(push, 82, 80);
+  expect(screen.getByRole('status').textContent).toContain('双臂已进入计次区');
+  pose(push, 52, 50);
+  expect(screen.queryByText('计次区下限 70°')).toBeNull();
+  expect(screen.getByRole('status').textContent).not.toContain('还差');
+  pose(push, 0);
+  expect(screen.getByText('01')).toBeDefined();
+});
+
+it('saves unequal left and right angles through a mirror change and reloads the analytical report', async () => {
+  const push = await startSession();
+  pose(push, 0);
+  pose(push, 45);
+  await click(/镜像开/);
+  pose(push, 80, 90);
+  pose(push, 80, 90);
+  pose(push, 45, 50);
+  pose(push, 0);
+  await click(/结束练习/);
+  await screen.findByRole('heading', { name: '双臂角度时序' });
+  expect(screen.getByRole('img', { name: '左右臂抬升角度随时间变化' })).toBeDefined();
+  const [record] = await createSessionRepository().list();
+  expect(record.validRepCount).toBe(1);
+  expect(record.analysis?.angleTarget).toEqual({ degrees: 70, source: 'counting' });
+  const repetition = record.analysis?.repetitions[0];
+  expect(repetition?.peaks[0]).toBeCloseTo(80);
+  expect(repetition?.peaks[1]).toBeCloseTo(90);
+  expect(record.analysis?.statistics.evaluable).toBe(1);
+
+  cleanup();
+  render(<MemoryRouter initialEntries={[`/report/${record.id}`]}><App /></MemoryRouter>);
+  await screen.findByRole('heading', { name: '双臂角度时序' });
+  expect(screen.getByText(/你完成了 1 次，其中 1 次的数据足够做详细分析/)).toBeDefined();
+  expect(screen.getByText('实测上限').textContent).toContain('90.0°');
+  expect(screen.getByText('实测下限').textContent).toContain('0.0°');
+  expect(screen.getByText('计次下限').textContent).toContain('70.0°');
+  fireEvent.change(screen.getByRole('combobox', { name: '时间范围' }), { target: { value: '0' } });
+  const slider = screen.getByRole('slider', { name: '查看时刻' });
+  fireEvent.change(slider, { target: { value: '900' } });
+  expect(screen.getByText(/左臂 .*右臂 .*差 /)).toBeDefined();
+});
+
+it('retains a configured round target and counts using the existing rule', async () => {
+  const previousTarget = bilateralRaise.guidanceTargetDeg;
+  bilateralRaise.guidanceTargetDeg = 80;
+  try {
+    const push = await startSession();
+    pose(push, 0);
+    pose(push, 45);
+    pose(push, 85, 73);
+    pose(push, 85, 73);
+    expect(screen.getByRole('status').textContent).toContain('左臂已达到指导目标，右臂再抬一点');
+    expect(screen.getByText('右肩角度').parentElement!.textContent).toContain('73°还差 7°');
+    for (const angle of [45, 0]) pose(push, angle);
+    expect(screen.getByText('01')).toBeDefined();
+    await click(/结束练习/);
+    expect(await screen.findByText(/第 1 次左臂达到了指导目标，右臂最高到 73.0°，距指导目标还差 7.0°/)).toBeDefined();
+    const [summary] = await createSessionRepository().list();
+    expect(summary.validRepCount).toBe(1);
+    expect(summary.analysis?.angleTarget).toEqual({ degrees: 80, source: 'guidance' });
+    bilateralRaise.guidanceTargetDeg = 90;
+    cleanup();
+    render(<MemoryRouter initialEntries={[`/report/${summary.id}`]}><App /></MemoryRouter>);
+    expect(await screen.findByText(/距指导目标还差 7.0°/)).toBeDefined();
+  } finally {
+    if (previousTarget === undefined) delete bilateralRaise.guidanceTargetDeg;
+    else bilateralRaise.guidanceTargetDeg = previousTarget;
+  }
+});
+
+it('shows older reports without inventing a time series', async () => {
+  await createSessionRepository().save({
+    id: 'legacy', exerciseId: 'sample-arm', startedAt: '2026-01-01T00:00:00Z',
+    endedAt: '2026-01-01T00:00:04Z', durationMs: 4000, validRepCount: 1,
+    unevaluableRepCount: 0, reliableFrameRatio: null, source: 'live',
+  });
+  render(<MemoryRouter initialEntries={['/report/legacy']}><App /></MemoryRouter>);
+  expect(await screen.findByText(/此记录没有保存运动时序数据/)).toBeDefined();
+  expect(screen.queryByRole('heading', { name: '双臂角度时序' })).toBeNull();
 });
 
 it('retains a cycle through isolated right wrist occlusion and counts the next independently', async () => {

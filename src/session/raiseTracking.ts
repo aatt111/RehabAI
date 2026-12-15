@@ -1,4 +1,4 @@
-import { createAngleCalculator, createBilateralAnalyzer, type BilateralResult } from '../motion';
+import { createAngleCalculator, createBilateralAnalyzer, raiseCountEntryDeg, raiseReadyMaxDeg, type BilateralResult } from '../motion';
 import { armsDown, framing, tightSpace, wristIssues, type Framing } from '../pose/framing';
 import { createRaiseQuality, discontinuity } from '../reliability/raise';
 import type { PoseFrame } from '../types';
@@ -20,7 +20,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
   const evaluate = createRaiseQuality(required);
   const options = { maxGapMs: timeouts.core, timed: true, smoothingWindow: 1 };
   let analyzer = createBilateralAnalyzer(options);
-  let readyMaxDeg = 25;
+  let readyMaxDeg = raiseReadyMaxDeg;
   let startAngles: number[] = [];
   const calculator = createAngleCalculator();
   let motion = empty;
@@ -95,7 +95,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
     const angles = [0, 1].map((i) => calculator.calculate(frame, [11 + i, 13 + i, 23 + i]));
     const validCore = angleQuality.status === 'reliable' && angles.every((a) => a !== null);
     const widest = Math.max(angles[0] ?? 180, angles[1] ?? 180);
-    const rest = validCore && (widest <= 25 || (widest <= 32 && armsDown(frame)));
+    const rest = validCore && (widest <= raiseReadyMaxDeg || (widest <= 32 && armsDown(frame)));
     const wrists = validCore ? wristIssues(frame) : [];
     const wrist = wrists.find((w) => w.hide)?.text || wrists.find((w) => w.text)?.text || '';
     const resized =
@@ -142,7 +142,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
             calibrated = true;
             guide = undefined;
             lost = '';
-            if (motion.repCount === 0 && startAngles.length >= 3 && startAngles.every((a) => a > 25)) {
+            if (motion.repCount === 0 && startAngles.length >= 3 && startAngles.every((a) => a > raiseReadyMaxDeg)) {
               readyMaxDeg = Math.min(32, Math.max(...startAngles) + 1);
               analyzer = createBilateralAnalyzer({ ...options, readyMaxDeg, departMinDeg: readyMaxDeg + 10 });
             }
@@ -188,7 +188,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
               (motion.stage === 'raising' && delta < -14) ||
               (motion.stage === 'returning' && delta > 14) ||
               (motion.stage === 'holding' && a! <= readyMaxDeg) ||
-              (motion.stage === 'ready' && (before[i] ?? 0) < readyMaxDeg + 10 && a! >= 70)
+              (motion.stage === 'ready' && (before[i] ?? 0) < readyMaxDeg + 10 && a! >= raiseCountEntryDeg)
             );
           });
           if (age > timeouts.core || incompatible) cancel('丢失前后动作不连续');
@@ -256,6 +256,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
       interrupted,
       motion: hidden ? { ...motion, valid: false, leftAngleDeg: null, rightAngleDeg: null } : motion,
       calibrated,
+      readyMaxDeg,
       suppressWrist: wrists.map((w) => w.hide),
     };
   }
