@@ -1,5 +1,26 @@
+import { indices, type Settings } from '../pose/anatomy/geometry';
+import { visible } from '../pose/framing';
+import type { createOverlay } from '../pose/anatomy/overlay';
 import type { MotionStage, PoseFrame } from '../types';
 import type { PracticeSample } from './raiseTracking';
+
+interface Drawing {
+  layers: ReturnType<ReturnType<typeof createOverlay>['draw']>['layers'];
+  settings: Settings;
+  hasMask: boolean;
+  presented?: number;
+}
+
+function empty(reason: string) {
+  return {
+    person: reason,
+    valid: 0,
+    joints: indices.map(() => undefined as number | undefined),
+    skeleton: '未显示',
+    muscles: '未显示',
+    counting: '暂停',
+  };
+}
 
 // In memory only. No pixels or joint coordinates are retained.
 export function createDiagnostics() {
@@ -18,6 +39,75 @@ export function createDiagnostics() {
     prompts = 0;
   let previousHint = '',
     previousStage: MotionStage | undefined;
+  let current = empty('等待视频输入');
+  let readyAt = 0,
+    firstMs: number | undefined,
+    lostAt: number | undefined,
+    reacquireMs: number | undefined;
+  let lastLoss = '—',
+    restarts = 0,
+    inputFps: number | undefined,
+    prevInput: { t: number; n: number } | undefined;
+  function missing(reason: string, t: number) {
+    if (lostAt === undefined) lastLoss = reason;
+    if (firstMs !== undefined) lostAt ??= t;
+  }
+  function updateDrawing(f: PoseFrame, s: PracticeSample, d: Drawing) {
+    const { layers, settings, hasMask, presented } = d;
+    const now = performance.now();
+    if (presented !== undefined) {
+      if (!prevInput || presented < prevInput.n) prevInput = { t: last, n: presented };
+      if (last - prevInput.t >= 750) {
+        inputFps = ((presented - prevInput.n) * 1000) / (last - prevInput.t);
+        prevInput = { t: last, n: presented };
+      }
+    } else inputFps = undefined;
+    const valid = f.landmarks.filter(visible).length;
+    const person = !f.landmarks.length
+      ? '未检测到人体'
+      : !layers.segments
+        ? '已检出，肢段不可用'
+        : layers.segments < 8
+          ? '局部追踪'
+          : '已检出';
+    const skeleton = !settings.bones ? '已关闭' : layers.skeleton ? layers.segments + ' 段' : '未绘制';
+    const muscles = !settings.muscles
+      ? '已关闭'
+      : !hasMask
+        ? '缺少分割轮廓'
+        : layers.muscles
+          ? '已绘制'
+          : '区域不可用';
+    const counting = !s.calibrated
+      ? '站位校准'
+      : s.state === 'LOST' || !s.motion.valid
+        ? '暂停 · ' + s.state
+        : '可用 · ' + s.motion.stage;
+    current = {
+      valid,
+      person,
+      skeleton,
+      muscles,
+      counting,
+      joints: indices.map((i) => f.landmarks[i]?.visibility),
+    };
+    if (!layers.segments) {
+      const anyVisible = indices.some((i) => visible(f.landmarks[i]));
+      missing(
+        !f.landmarks.length
+          ? person
+          : !anyVisible
+            ? '上肢与髋部出画或可见度低'
+            : '肢段端点不足或空间关系异常',
+        now,
+      );
+    } else {
+      firstMs ??= now - readyAt;
+      if (lostAt !== undefined) reacquireMs = now - lostAt;
+      lostAt = undefined;
+      if (!layers.skeleton) lastLoss = settings.bones ? '画布不可用' : '运动骨架开关已关闭';
+    }
+  }
   let camera = '等待视频输入';
   function increment(map: Map<string, number>, key: string) {
     map.set(key, (map.get(key) ?? 0) + 1);
@@ -40,9 +130,21 @@ export function createDiagnostics() {
         ' / 高 ' +
         range(c?.height);
     },
-    record(f: PoseFrame, s: PracticeSample, ms: number) {
+    ready(t: number) {
+      readyAt = t;
+    },
+    interrupted(reason: string) {
+      current = empty(reason);
+      inputFps = prevInput = undefined;
+      missing(reason, performance.now());
+    },
+    restored() {
+      restarts++;
+    },
+    record(f: PoseFrame, s: PracticeSample, ms: number, drawing?: Drawing) {
       if (!frames) first = f.timestampMs;
       last = f.timestampMs;
+      if (drawing) updateDrawing(f, s, drawing);
       width = f.imageWidth;
       height = f.imageHeight;
       latencies[frames % 240] = ms;
@@ -72,6 +174,12 @@ export function createDiagnostics() {
     snapshot() {
       const sorted = [...latencies].sort((a, b) => a - b);
       return {
+        current,
+        firstMs,
+        reacquireMs,
+        lastLoss,
+        restarts,
+        inputFps,
         frames,
         width,
         height,

@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraGuide from '../components/CameraGuide';
 import { bilateralRaise, exercises, legacyArmId } from '../config';
 import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg, type BilateralResult } from '../motion';
-import type { PoseModel } from '../pose';
 import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
 import { targetName } from '../analysis/angleTarget';
@@ -57,7 +56,6 @@ function clock(seconds: number) {
 
 function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const navigate = useNavigate();
-  const [model, setModel] = useState<PoseModel>('full');
   const [mirror, setMirror] = useState(true);
   const details = useRef<HTMLDialogElement>(null);
   const [settings, setSettings] = useState(() => preset(4));
@@ -67,7 +65,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   useLayoutEffect(() => {
     view.current = { settings, mirror };
   }, [settings, mirror]);
-  const session = usePracticeSession(exercise, model, view);
+  const session = usePracticeSession(exercise, 'full', view);
   const {
     videoRef,
     canvasRef,
@@ -111,19 +109,22 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             : '识别中';
   const guide = reading?.guide;
   const held = reading?.state === 'TEMPORARILY_LOST' || reading?.state === 'RECOVERING';
+  const lost = reading?.state === 'LOST';
   const phase = sample
     ? phaseLabels[demo?.stage ?? 'unknown']
     : guide
       ? '站位检查'
       : held
         ? '暂存中'
-        : motion?.valid
-          ? motion.waitingFor && !motion.outOfSync
-            ? '等待同步'
-            : phaseLabels[motion.stage]
-          : motion
-            ? '计数暂停'
-            : status;
+        : lost
+          ? '计数暂停'
+          : motion?.valid
+            ? motion.waitingFor && !motion.outOfSync
+              ? '等待同步'
+              : phaseLabels[motion.stage]
+            : motion
+              ? '计数暂停'
+              : status;
   function feedback() {
     if (sample) return demo ? 'V6.1 模型投影 · 不记录练习' : '正在载入示范片…';
     if (saving) return '正在保存练习记录…';
@@ -131,7 +132,10 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
     if (paused) return '已保留次数，继续时请先回到起点';
     if (idle) return '正对镜头，给双臂留出展开空间';
     if (!reading) return '等待识别，请保持上半身入画';
+    if (!reading.hasSegments && !guide) return '正在重新识别，请让双肩和双肘入画';
     if (guide) return instruction(guide, mirror);
+    if (reading.state === 'LOST' && !reading.motion.outOfSync && reading.positionHint)
+      return reading.positionHint;
     if (reading.hint) return reading.hint;
     if (held) return '正在恢复识别，请保持肩、肘和髋入画';
     if (angleFeedback?.remaining) return angleFeedback.instruction || '双臂继续向两侧抬起';
@@ -191,28 +195,31 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
               )}
             </div>
           )}
-          {running && guide && !clean && (
+          {running && guide && !reading.hasSegments && !clean && (
             <div
               className="framing-guide"
               style={{ '--ratio': reading.aspect } as CSSProperties}
-              data-ready={guide === 'steady'}
               aria-hidden="true"
-            >
-              <CameraGuide />
-            </div>
+            />
           )}
           <div className="practice-overlay" data-clear={active && clean && !reading?.trial}>
             <span className="practice-quality" data-state={reliability?.status}>
               <i />
               {sample
                 ? '教学素材'
-                : guide
-                  ? '站位检查'
-                  : held
-                    ? '调整识别'
-                    : reading?.state === 'DEGRADED'
-                      ? '肩角可用'
-                      : status}
+                : lost
+                  ? reading.hasSegments
+                    ? '追踪中 · 暂停计数'
+                    : '寻找人体'
+                  : reading?.hasSegments && (held || reliability?.status === 'invalid')
+                    ? '局部追踪'
+                    : guide
+                      ? '站位检查'
+                      : held
+                        ? '调整识别'
+                        : reading?.state === 'DEGRADED'
+                          ? '肩角可用'
+                          : status}
             </span>
             {guide && reading?.trial && (
               <button className="practice-mirror" onClick={session.skipTrial}>
@@ -236,9 +243,9 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                 ? reading && !reading.hasMask
                   ? '等待人体轮廓'
                   : focus
-                : model === 'lite'
-                  ? '轻量模型'
-                  : '完整模型'}
+                : active
+                  ? '上肢追踪'
+                  : '双臂自然下垂'}
           </span>
         </div>
         <Layers settings={settings} set={setSettings} />
@@ -250,18 +257,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             <span>{active ? '运动分析' : '练习准备'}</span>
             <small>{sample ? '模型投影' : active ? '摄像头投影' : '正面机位'}</small>
           </div>
-          {idle ? (
-            <fieldset className="practice-options">
-              <legend>识别模型</legend>
-              <div>
-                {(['full', 'lite'] as const).map((value) => (
-                  <button key={value} aria-pressed={model === value} onClick={() => setModel(value)}>
-                    {value === 'full' ? '完整 · Full' : '轻量 · Lite'}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          ) : (
+          {!idle && (
             <dl className="practice-values">
               <div>
                 <dt>有效次数</dt>
@@ -297,7 +293,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
           {idle && (
             <div className="studio-tip">
               <strong>三角肌中束</strong>
-              <p>选择下方视图，观察肩部、胸廓与双臂的运动。角度来自二维投影，肌群颜色仅供示意。</p>
+              <p>肩、肘和髋入画后可开始计数。角度来自二维投影，肌群颜色仅供示意。</p>
               <button
                 className="try-visual"
                 onClick={() => {

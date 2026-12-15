@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startFrameLoop } from '../pose/frameLoop';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPracticeTracker, type PracticeSample } from './raiseTracking';
 import { createDiagnostics } from './diagnostics';
+import { framing, instruction } from '../pose/framing';
 import { createDisplayFilter } from '../pose/display';
 import { createOverlay } from '../pose/anatomy/overlay';
 import { silhouette } from '../pose/anatomy/matte';
@@ -23,6 +25,8 @@ interface Reading extends PracticeSample {
   observations: string[];
   visual: LiveMetrics;
   hasMask: boolean;
+  hasSegments: boolean;
+  positionHint?: string;
 }
 
 function newTotals(angleTarget: AngleTarget) {
@@ -69,7 +73,9 @@ export function usePracticeSession(
   const [count, setCount] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
 
+  const resumeToken = useRef(0);
   const pause = useCallback((reason = '') => {
+    resumeToken.current++;
     release.current?.();
     setSeconds(Math.floor(totals.current.durationMs / 1000));
     setMode(totals.current.startedAt ? 'paused' : 'idle');
@@ -77,17 +83,39 @@ export function usePracticeSession(
     setMessage(reason);
   }, []);
 
+  const canResume = useEffectEvent(() => mode === 'running');
+  const resume = useEffectEvent(() => {
+    if (mode === 'paused' || mode === 'idle') void start();
+  });
   useEffect(() => {
+    let pending = false,
+      mounted = true;
     function hide() {
-      if (release.current) pause('页面已切到后台，摄像头已关闭。');
+      if (!release.current) return;
+      pending = canResume();
+      pause('页面已切到后台，摄像头已关闭。');
     }
-    function visibilityChanged() {
-      if (document.hidden) hide();
+    async function visibilityChanged() {
+      if (document.hidden) return hide();
+      if (!pending) return;
+      pending = false;
+      // Never prompt for camera access or undo a manual pause on return.
+      const token = resumeToken.current;
+      try {
+        const permission = await navigator.permissions?.query({ name: 'camera' as PermissionName });
+        if (mounted && permission?.state === 'granted' && !document.hidden && token === resumeToken.current)
+          resume();
+      } catch {
+        // Browsers without camera permission queries keep the manual resume button.
+      }
     }
     window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', visibilityChanged);
     document.addEventListener('visibilitychange', visibilityChanged);
     return () => {
+      mounted = false;
       window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', visibilityChanged);
       document.removeEventListener('visibilitychange', visibilityChanged);
       release.current?.();
     };
@@ -98,35 +126,43 @@ export function usePracticeSession(
     const canvas = canvasRef.current;
     if (!video || !canvas || release.current || saving.current) return;
 
+    resumeToken.current++;
     setMode('opening');
     setMessage('请允许浏览器使用摄像头');
     const stats = totals.current;
-    const previousCount = stats.count;
+    let previousCount = stats.count;
     let averageCost = 0;
     let maskLimit = 384;
     const matte = silhouette();
-    const overlay = createOverlay(canvas, matte, video);
+    let overlay = createOverlay(canvas, matte, video);
     const detector = createPoseDetector(model);
     detector.useSegmentation?.((t, mask) => {
       if (view.current.settings.muscles || view.current.settings.deep) matte.update(t, mask, maskLimit);
     });
-    let watchdog: number | undefined;
-    let previousFrame = performance.now();
+    let interrupted = false;
+    const listeners = new AbortController();
 
-    const tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
-    const liveAngles = createLiveAngleFeedback(stats.angleTarget);
+    let tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+    let liveAngles = createLiveAngleFeedback(stats.angleTarget);
     trialControl.current = tracker.skipTrial;
-    const display = createDisplayFilter();
+    let display = createDisplayFilter();
     const diagnostics = createDiagnostics();
     setMetrics(diagnostics);
     let lastRender = -Infinity;
     let lastKey = '';
-    let lastMediaTime: number | undefined;
     let stream: MediaStream | undefined;
     let cancelFrame: (() => void) | undefined;
     let clock: number | undefined;
     let segmentStart: number | undefined;
     let stopped = false;
+
+    function endSegment() {
+      if (segmentStart !== undefined) {
+        stats.durationMs += performance.now() - segmentStart;
+        stats.recorder.endSegment(stats.durationMs);
+        segmentStart = undefined;
+      }
+    }
 
     release.current = () => {
       trialControl.current = undefined;
@@ -134,109 +170,16 @@ export function usePracticeSession(
       release.current = null;
       cancelFrame?.();
       window.clearInterval(clock);
-      if (segmentStart !== undefined) {
-        stats.durationMs += performance.now() - segmentStart;
-        stats.recorder.endSegment(stats.durationMs);
-      }
+      endSegment();
       stopCamera(stream);
       video.pause();
       video.srcObject = null;
       canvas.width = 0;
-      window.clearInterval(watchdog);
+      listeners.abort();
+      diagnostics.interrupted('摄像头已关闭');
       matte.dispose();
       detector.dispose();
     };
-
-    function onFrame(now: number, metadata?: VideoFrameCallbackMetadata) {
-      if (stopped || !video || !canvas) return;
-      try {
-        // Register the next callback only when the current inference has completed.
-        const time = metadata?.mediaTime;
-        const begin = performance.now();
-        const frame = time !== undefined && time === lastMediaTime ? null : detector.detect(video, now);
-        if (frame) {
-          lastMediaTime = time;
-          const latency = performance.now() - begin;
-          const sample = tracker.update(frame);
-          const { reliability, motion, calibrated } = sample;
-          diagnostics.record(frame, sample, latency);
-          if (calibrated) {
-            if (segmentStart === undefined) {
-              stats.startedAt ||= new Date().toISOString();
-              segmentStart = performance.now();
-            }
-            stats.frames++;
-            if (reliability.status === 'reliable') stats.reliable++;
-            if (motion.valid && sample.state !== 'LOST') stats.hasMotionData = true;
-            if (sample.cancelled) stats.interrupted++;
-            stats.count = previousCount + motion.repCount;
-            stats.recorder.push(frame.timestampMs, motion, reliability.status, stats.count, sample.cancelled);
-          } else if (sample.guide === 'steady' && !sample.trial) {
-            stats.recorder.prime(frame.timestampMs, motion, reliability.status);
-          }
-          previousFrame = performance.now();
-          const hidden = [15, 16].filter(
-            (_, i) => sample.armQuality[i].status !== 'reliable' || sample.suppressWrist[i],
-          );
-          const { settings, mirror } = view.current;
-          const skip =
-            sample.angleQuality.status !== 'reliable' ||
-            sample.state === 'TEMPORARILY_LOST' ||
-            sample.state === 'RECOVERING' ||
-            (sample.state === 'LOST' && !motion.valid);
-          const raw = skip ? { ...frame, landmarks: [] } : frame;
-          const visual = overlay.draw(
-            raw,
-            display(raw),
-            hidden,
-            settings,
-            mirror,
-            motion.stage,
-            motion.repCount,
-          );
-          averageCost = 0.94 * averageCost + 0.06 * (performance.now() - begin);
-          if (averageCost > 42) maskLimit = 240;
-          else if (averageCost < 32) maskLimit = 384;
-          const canShowAngles = calibrated && !sample.guide && !sample.trial && !motion.outOfSync &&
-            motion.valid && sample.angleQuality.status === 'reliable' &&
-            (sample.state === 'TRACKING' || sample.state === 'DEGRADED');
-          const angleFeedback = liveAngles(canShowAngles ? {
-            stage: motion.stage, timeMs: frame.timestampMs,
-            left: motion.leftAngleDeg, right: motion.rightAngleDeg,
-          } : undefined);
-          const key = [motion.stage, motion.repCount, motion.waitingFor, sample.guide, sample.hint,
-            Boolean(angleFeedback), angleFeedback?.instruction].join('/');
-          if (now - lastRender >= (averageCost > 42 ? 180 : 100) || key !== lastKey) {
-            lastRender = now;
-            lastKey = key;
-            setCount(stats.count);
-            const observations = (['left', 'right'] as const).flatMap((side, i) =>
-              sample.suppressWrist[i] || !motion.valid
-                ? []
-                : (observeArm(frame, sample.armQuality[i], side) ?? []).map(
-                    (text) => (side === 'left' ? '左臂 · ' : '右臂 · ') + text,
-                  ),
-            );
-            setReading({
-              ...sample,
-              angleFeedback,
-              observations,
-              visual: { ...visual, series: visual.series.slice() },
-              hasMask: matte.current(frame.timestampMs),
-            });
-          }
-        }
-        if (typeof video.requestVideoFrameCallback === 'function') {
-          const id = video.requestVideoFrameCallback(onFrame);
-          cancelFrame = () => video.cancelVideoFrameCallback(id);
-        } else {
-          const id = requestAnimationFrame(onFrame);
-          cancelFrame = () => cancelAnimationFrame(id);
-        }
-      } catch {
-        pause('姿态识别中断，请重新连接摄像头。');
-      }
-    }
 
     try {
       const acquired = await openFrontCamera(camera);
@@ -259,7 +202,7 @@ export function usePracticeSession(
         () => {
           if (!stopped) pause('摄像头已断开，请检查设备后继续。');
         },
-        { once: true },
+        { once: true, signal: listeners.signal },
       );
       video.srcObject = stream;
       await video.play();
@@ -268,20 +211,130 @@ export function usePracticeSession(
       await detector.initialize();
       if (stopped) return;
 
-      const startTime = performance.now();
+      diagnostics.ready(performance.now());
       clock = window.setInterval(() => {
         if (segmentStart !== undefined)
           setSeconds(Math.floor((stats.durationMs + performance.now() - segmentStart) / 1000));
       }, 250);
       setMessage('');
       setMode('running');
-      watchdog = window.setInterval(() => {
-        if (performance.now() - previousFrame > 450) {
-          if (canvas.width) canvas.width = 0;
+      cancelFrame = startFrameLoop(video, detector, {
+        interrupted(reason) {
+          interrupted = true;
+          diagnostics.interrupted(reason);
+          canvas.width = 0;
           setReading(null);
-        }
-      }, 200);
-      onFrame(startTime);
+          setMessage('正在恢复识别，请保持上半身入画');
+        },
+        restored() {
+          diagnostics.restored();
+          // Never connect a partial repetition or a trail across detector lifetimes.
+          endSegment();
+          previousCount = stats.count;
+          tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+          trialControl.current = tracker.skipTrial;
+          liveAngles = createLiveAngleFeedback(stats.angleTarget);
+          display = createDisplayFilter();
+          overlay = createOverlay(canvas, matte, video);
+          lastRender = -Infinity;
+        },
+        failed: pause,
+        frame(frame, latency, presented) {
+          if (interrupted) {
+            interrupted = false;
+            setMessage('');
+          }
+          const now = frame.timestampMs;
+          const begin = performance.now() - latency;
+          const sample = tracker.update(frame);
+          const { reliability, motion, calibrated } = sample;
+
+          if (calibrated) {
+            if (segmentStart === undefined) {
+              stats.startedAt ||= new Date().toISOString();
+              segmentStart = performance.now();
+            }
+            stats.frames++;
+            if (reliability.status === 'reliable') stats.reliable++;
+            if (motion.valid && sample.state !== 'LOST') stats.hasMotionData = true;
+            if (sample.cancelled) stats.interrupted++;
+            stats.count = previousCount + motion.repCount;
+            stats.recorder.push(frame.timestampMs, motion, reliability.status, stats.count, sample.cancelled);
+          } else if (sample.guide === 'steady' && !sample.trial) {
+            stats.recorder.prime(frame.timestampMs, motion, reliability.status);
+          }
+          // Only the visual path accepts partial evidence. The tracker above sees the original frame.
+          const hidden = [15, 16].filter((_, i) => sample.suppressWrist[i]);
+          const { settings, mirror } = view.current;
+          const visual = overlay.draw(
+            frame,
+            display(frame, hidden),
+            hidden,
+            settings,
+            mirror,
+            motion.stage,
+            motion.repCount,
+          );
+          const hasMask = matte.current(now);
+          const hasSegments = visual.layers.segments > 0;
+          diagnostics.record(frame, sample, latency, { layers: visual.layers, settings, hasMask, presented });
+          averageCost = 0.94 * averageCost + 0.06 * (performance.now() - begin);
+          if (averageCost > 42) maskLimit = 240;
+          else if (averageCost < 32) maskLimit = 384;
+          const canShowAngles =
+            calibrated &&
+            !sample.guide &&
+            !sample.trial &&
+            !motion.outOfSync &&
+            motion.valid &&
+            sample.angleQuality.status === 'reliable' &&
+            (sample.state === 'TRACKING' || sample.state === 'DEGRADED');
+          const angleFeedback = liveAngles(
+            canShowAngles
+              ? {
+                  stage: motion.stage,
+                  timeMs: frame.timestampMs,
+                  left: motion.leftAngleDeg,
+                  right: motion.rightAngleDeg,
+                }
+              : undefined,
+          );
+          const key = [
+            Boolean(angleFeedback),
+            angleFeedback?.instruction,
+            motion.stage,
+            motion.repCount,
+            motion.waitingFor,
+            sample.guide,
+            sample.hint,
+            hasSegments,
+            hasMask,
+          ].join('/');
+          if (now - lastRender >= (averageCost > 42 ? 180 : 100) || key !== lastKey) {
+            lastRender = now;
+            lastKey = key;
+            setCount(stats.count);
+            const observations = (['left', 'right'] as const).flatMap((side, i) =>
+              sample.suppressWrist[i] || !motion.valid
+                ? []
+                : (observeArm(frame, sample.armQuality[i], side) ?? []).map(
+                    (text) => (side === 'left' ? '左臂 · ' : '右臂 · ') + text,
+                  ),
+            );
+            const position = sample.state === 'LOST' ? framing(frame) : 'ready';
+            setReading({
+              positionHint: position === 'ready' ? undefined : instruction(position, mirror),
+              ...sample,
+              angleFeedback,
+              observations,
+              visual: { ...visual, series: visual.series.slice() },
+              hasMask,
+              hasSegments,
+            });
+          }
+          return hasSegments;
+        },
+      });
     } catch (error) {
       if (!stopped) pause(failureMessage(error));
     }
@@ -289,6 +342,7 @@ export function usePracticeSession(
 
   async function finish() {
     if (saving.current) return;
+    resumeToken.current++;
     if (!totals.current.startedAt) {
       pause();
       return;

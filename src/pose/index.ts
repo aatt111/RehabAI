@@ -20,6 +20,9 @@ interface VisionModule {
         baseOptions: { modelAssetPath: string; delegate: 'CPU' };
         runningMode: 'VIDEO';
         numPoses: number;
+        minPoseDetectionConfidence: number;
+        minPosePresenceConfidence: number;
+        minTrackingConfidence: number;
         outputSegmentationMasks: boolean;
       },
     ): Promise<VisionLandmarker>;
@@ -36,6 +39,9 @@ async function loadLandmarker(model: PoseModel, outputSegmentationMasks = false)
     baseOptions: { modelAssetPath: new URL(`pose_landmarker_${model}.task`, assets).href, delegate: 'CPU' },
     runningMode: 'VIDEO',
     numPoses: 1,
+    minPoseDetectionConfidence: model === 'full' ? 0.4 : 0.5,
+    minPosePresenceConfidence: model === 'full' ? 0.42 : 0.5,
+    minTrackingConfidence: 0.5,
     outputSegmentationMasks,
   });
 }
@@ -103,7 +109,13 @@ export function createPoseDetector(
       } catch {
         // A platform-specific mask conversion failure must not invalidate pose tracking.
       } finally {
-        for (const mask of result.segmentationMasks ?? []) mask.close();
+        for (const mask of result.segmentationMasks ?? []) {
+          try {
+            mask.close();
+          } catch {
+            // A lost mask context must not discard valid landmark observations.
+          }
+        }
       }
       const valid =
         points?.length === 33 &&
