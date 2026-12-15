@@ -84,7 +84,6 @@
 .studio .motion-title small {
   margin-left: auto;
 }
-.studio .practice-options legend,
 .studio .motion-title small,
 .motion-analysis small,
 .studio .practice-note {
@@ -92,15 +91,10 @@
   font-weight: 400;
   font-size: 12px;
 }
-.studio .practice-options div,
 .studio .practice-values {
   background: #0b1b20;
   border: 1px solid var(--edge);
 }
-.studio .practice-options button {
-  color: #bfd5d2;
-}
-.studio .practice-options [aria-pressed='true'],
 .studio .practice-actions button:first-child {
   background: var(--aqua);
   color: #07211e;

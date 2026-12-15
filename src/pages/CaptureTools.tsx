@@ -1,3 +1,4 @@
+import assets from '../pose/asset-config.json';
 import { useEffect, useRef, useState } from 'react';
 import type { usePracticeSession } from '../session/usePracticeSession';
 import { presets } from '../pose/captureOptions';
@@ -103,7 +104,58 @@ function Report({ metrics }: Pick<Session, 'metrics'>) {
   const percent = (n: number) => (s.frames ? ((100 * n) / s.frames).toFixed(1) + '%' : '—');
   return (
     <>
+      <p>
+        Full · {assets.modelVersion} · Vision {assets.visionVersion}
+      </p>
       <p>{s.camera}</p>
+      <dl>
+        <div>
+          <dt>人体</dt>
+          <dd>{s.current.person}</dd>
+        </div>
+        <div>
+          <dt>画内可见点 ≥ 0.5</dt>
+          <dd>{s.current.valid} / 33</dd>
+        </div>
+        <div>
+          <dt>运动骨架</dt>
+          <dd>{s.current.skeleton}</dd>
+        </div>
+        <div>
+          <dt>肌群</dt>
+          <dd>{s.current.muscles}</dd>
+        </div>
+        <div>
+          <dt>计数</dt>
+          <dd>{s.current.counting}</dd>
+        </div>
+        <div>
+          <dt>检测器自动恢复</dt>
+          <dd>{s.restarts} 次</dd>
+        </div>
+      </dl>
+      <p>最近未显示原因 · {s.lastLoss}</p>
+      <p>
+        首捕 / 最近恢复（含离画） ·{' '}
+        {[s.firstMs, s.reacquireMs].map((n) => (n === undefined ? '—' : Math.round(n) + ' ms')).join(' / ')}
+      </p>
+      <dl>
+        {['肩', '肘', '腕', '髋'].map((part, i) => (
+          <div key={part}>
+            <dt>{part}可见度 · 左 / 右</dt>
+            <dd>
+              {s.current.joints
+                .slice(i * 2, i * 2 + 2)
+                .map((v) => v?.toFixed(2) ?? '—')
+                .join(' / ')}
+            </dd>
+          </div>
+        ))}
+        <div>
+          <dt>视频呈现帧率</dt>
+          <dd>{s.inputFps === undefined ? '—' : s.inputFps.toFixed(1) + ' FPS'}</dd>
+        </div>
+      </dl>
       <dl>
         <div>
           <dt>实际输入</dt>

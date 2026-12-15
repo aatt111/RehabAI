@@ -46,7 +46,7 @@ const framingInstructions: Record<Framing, string> = {
 };
 
 const notices = {
-  background: '回到页面后，点「继续练习」重新开启摄像头。',
+  background: '摄像头已暂停。返回页面后，可以继续练习。',
   disconnected: '摄像头断开了，检查连接后再继续。',
   interrupted: '暂时看不到摄像头画面，请重新开启。',
   cameraPermission: '请在浏览器里允许使用摄像头，再试一次。',
@@ -85,6 +85,7 @@ interface CoachFrame {
   now: number;
   state: Tracking;
   guide?: Framing;
+  position?: Framing;
   present: boolean;
   motion: Pick<BilateralResult, 'stage' | 'valid' | 'waitingFor' | 'outOfSync'>;
   wrist: readonly boolean[];
@@ -99,8 +100,10 @@ const recover: CoachPrompt = { id: 'recovered', text: '好了，可以继续练�
 
 function trackingPrompt(frame: CoachFrame): CoachPrompt | undefined {
   if (!frame.present) return { ...noPerson, urgent: frame.state === 'LOST' && !frame.guide };
-  if (frame.guide && !['ready', 'lower', 'trial', 'return', 'steady'].includes(frame.guide)) {
-    return { id: `frame-${frame.guide}`, text: framingInstructions[frame.guide], priority: 1 };
+  const placement = frame.guide ?? frame.position;
+  if (placement && !['ready', 'lower', 'trial', 'return', 'steady'].includes(placement)) {
+    const lost = frame.state === 'LOST' && !frame.guide;
+    return { id: `frame-${placement}`, text: framingInstructions[placement], priority: lost ? 0 : 1, urgent: lost };
   }
   if (frame.motion.outOfSync) return undefined;
   if (!frame.guide && frame.state === 'LOST') {

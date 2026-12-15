@@ -311,13 +311,36 @@ it('releases the camera in the background and waits for a manual restart', async
   ]);
 });
 
+it('lets the frame-loop watchdog interrupt coaching and resumes after stable fresh frames', async () => {
+  const timers = vi.spyOn(window, 'setInterval');
+  const push = await startSession();
+  completeRaise(push);
+  expect(screen.getByText('01')).toBeDefined();
+  const watchdog = timers.mock.calls.find(([, delay]) => delay === 150)?.[0];
+  if (typeof watchdog !== 'function') throw new Error('Expected the pose frame-loop watchdog');
+
+  const now = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(now + 500);
+  act(() => watchdog());
+  clock.mockRestore();
+  expect(screen.getByRole('status').textContent).toContain('暂时没看清你的动作');
+  expect(screen.getByText('01')).toBeDefined();
+  expect(screen.getByText('左肩角度').parentElement?.textContent).toContain('—');
+
+  pose(push, 0);
+  expect(screen.getByRole('status').textContent).not.toContain('可以继续');
+  pose(push, 0);
+  expect(screen.getByRole('status').textContent).toContain('好了，可以继续练习');
+  expect(screen.getByText('01')).toBeDefined();
+});
+
 it('stops and releases the active camera when leaving the practice page', async () => {
   const timers = vi.spyOn(window, 'setInterval');
   const clear = vi.spyOn(window, 'clearInterval');
   const push = await startSession();
   pose(push, 0);
   const sessionIds = timers.mock.calls.flatMap(([, delay], i) =>
-    delay === 200 || delay === 250 ? [timers.mock.results[i].value] : []);
+    delay === 150 || delay === 250 ? [timers.mock.results[i].value] : []);
   expect(sessionIds).toHaveLength(2);
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   await click(/返回练习项目/);

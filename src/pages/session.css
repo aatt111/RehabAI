@@ -137,38 +137,6 @@
   gap: 12px;
 }
 .practice-actions button { min-width: 0; flex: 1; }
-.practice-options {
-  min-width: 0;
-  padding: 0;
-  margin: 0;
-  border: none;
-  font-size: 14px;
-  font-weight: 600;
-}
-.practice-options legend { padding: 0; }
-.practice-options div {
-  display: flex;
-  width: 100%;
-  height: 50px;
-  margin-top: 6px;
-  background: white;
-  border: 1px solid #d9e5e0;
-  border-radius: 14px;
-  padding: 3px;
-}
-.practice-options button {
-  flex: 1;
-  font-size: 16px;
-  color: #496560;
-  border: none;
-  background: transparent;
-  min-height: 0;
-  padding: 0;
-}
-.practice-options button[aria-pressed="true"] {
-  color: white;
-  background: var(--green);
-}
 .practice-values {
   display: grid;
   grid-template-columns: 1fr 1.32fr 1fr 1fr;
@@ -269,8 +237,6 @@
   pointer-events: none;
   border-inline: 2px dashed #ffcb82b3;
 }
-.framing-guide .camera-guide { opacity: .22; }
-.framing-guide[data-ready=true]::after { border-color: #62e3c2; }
 .practice-quality:has(i) { max-width: 48%; }
 .capture-config label { display: block; margin: 16px 0; font-weight: 600; }
 .capture-config select { display:block; width:100%; margin-top:6px; padding:9px; border:1px solid #cfe3dc; border-radius:10px; color:inherit; background:white; }
@@ -300,7 +266,6 @@
 @media (orientation:landscape) and (max-height:540px) {
   .practice { grid-template-columns:minmax(0,1fr) clamp(244px,32vw,300px); min-height:0; gap:7px; }
   .practice-view { border-radius:14px; }
-  .practice-options div { height:43px; }
   .practice-actions {gap:6px}
   .practice .practice-actions button { padding:4px; gap:3px; font-size:14px; min-height:44px; }
   .practice[data-mode=idle] .practice-actions svg {display:none}

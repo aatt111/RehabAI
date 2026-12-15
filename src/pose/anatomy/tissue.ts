@@ -77,11 +77,12 @@ export function armBasis(p: Joints, i: number) {
     other = p[12 - i],
     e = p[13 + i],
     h = p[23 + i];
-  if (!s || !e || !other || !h) return;
+  if (!s || !e || !other) return;
   const width = length(diff(s, other)),
     arm = diff(e, s),
     span = length(arm);
-  const torso = length(diff(h, s));
+  // Without a visible hip use shoulder width only for the brush size.
+  const torso = h ? length(diff(h, s)) : width * 1.2;
   if (width < 18 || span < width * 0.24 || span > width * 1.7 || torso < width * 0.6) return;
   const cross = diff(s, other),
     side = Math.sign(cross.x),
@@ -132,13 +133,15 @@ export function anatomy(
     b = p[12],
     h = p[23],
     k = p[24];
-  if (!a || !b || !h || !k) return;
+  if (!a || !b || opacity <= 0) return;
   const width = length(diff(a, b));
-  const axis = diff(mix(h, k), mix(a, b));
+  const axis = h && k ? diff(mix(h, k), mix(a, b)) : null;
   const z = (i: number) => f.landmarks[i]?.z ?? 0;
   // Only the front view is supported. Reject back-facing or collapsed shoulder axes.
   const yaw = (Math.abs(z(11) - z(12)) * f.imageWidth) / Math.max(1, width);
-  if (a.x <= b.x || axis.y < 0.55 * width || width < 0.36 * length(axis) || yaw > 1.28) return;
+  if (a.x <= b.x || width < 18 || yaw >= 1.28) return;
+  const trunk = !!axis && axis.y >= 0.55 * width && width >= 0.36 * length(axis);
+  const drawn = { muscles: false, anatomy: false };
   opacity *= clamp((1.28 - yaw) / 0.71);
   const { regions, style, muscles } = shoulders;
   const crossed = p[15] && p[16] && p[15].x < p[16].x;
@@ -156,13 +159,17 @@ export function anatomy(
     if (fore) {
       if (w && (deep || (muscles && regions.lower))) {
         if (crossed && Math.abs(z(15) - z(16)) < 0.06) c.globalAlpha *= 0.32;
+        if (muscles && regions.lower && style.arm > 0) drawn.muscles = true;
         forearm(c, basis, w, deep, muscles && regions.lower ? style.arm : 0);
       }
     } else {
       local(c, s, n, basis.axis, basis.radius);
+      if (deep) drawn.anatomy = true;
+      if (muscles && regions.upper && style.arm > 0) drawn.muscles = true;
       upper(c, basis, w, deep, muscles && regions.upper ? style.arm : 0);
       if (muscles && regions.cap) {
         c.globalAlpha *= style.shoulder;
+        if (style.shoulder > 0 && shoulders.states[i].confidence > 0) drawn.muscles = true;
         cap(c, basis, shoulders, i, clamp(((z(12 - i) - z(11 + i)) * f.imageWidth) / width, -0.6, 0.6));
       }
     }
@@ -175,7 +182,13 @@ export function anatomy(
     if (behind(i, 15)) drawArm(i, true);
     if (behind(i, 13)) drawArm(i, false);
   }
-  if (deep || (muscles && (regions.chest || regions.girdle))) {
+  if (trunk && (deep || (muscles && (regions.chest || regions.girdle)))) {
+    if (deep) drawn.anatomy = true;
+    if (
+      muscles &&
+      ((regions.chest && style.torso > 0) || (regions.girdle && (style.shoulder > 0 || style.torso > 0)))
+    )
+      drawn.muscles = true;
     c.save();
     c.globalAlpha *= opacity * (crossed ? 0.45 : 1);
     chest(c, p, deep, shoulders);
@@ -185,6 +198,7 @@ export function anatomy(
     if (!behind(i, 13)) drawArm(i, false);
     if (!behind(i, 15)) drawArm(i, true);
   }
+  return drawn;
 }
 
 // Highlight and shadow follow the shaft. Epiphyses are wider than the shaft.

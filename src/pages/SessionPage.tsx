@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraGuide from '../components/CameraGuide';
 import { bilateralRaise, exercises, legacyArmId } from '../config';
 import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg } from '../motion';
-import type { PoseModel } from '../pose';
 import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
 import { targetName } from '../analysis/angleTarget';
@@ -25,7 +24,6 @@ function clock(seconds: number) {
 
 function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const navigate = useNavigate();
-  const [model, setModel] = useState<PoseModel>('full');
   const [plannedReps, setPlannedReps] = useState('');
   const parsedGoal = Number(plannedReps);
   const targetCount = Number.isInteger(parsedGoal) && parsedGoal >= 1 && parsedGoal <= 999 ? parsedGoal : undefined;
@@ -39,7 +37,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
     view.current = { settings, mirror };
   }, [settings, mirror]);
   const mounted = useRef(false);
-  const session = usePracticeSession(exercise, model, view, targetCount);
+  const session = usePracticeSession(exercise, 'full', view, targetCount);
   const {
     videoRef,
     canvasRef,
@@ -86,19 +84,22 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             : '识别中';
   const guide = reading?.guide;
   const held = reading?.state === 'TEMPORARILY_LOST' || reading?.state === 'RECOVERING';
+  const lost = reading?.state === 'LOST';
   const phase = sample
     ? phaseLabels[demo?.stage ?? 'unknown']
     : guide
       ? '站位检查'
       : held
         ? '等待看清'
-        : motion?.valid
-          ? motion.waitingFor && !motion.outOfSync
-            ? '双臂对齐'
-            : phaseLabels[motion.stage]
-          : motion
-            ? '计数暂停'
-            : status;
+        : lost
+          ? '计数暂停'
+          : motion?.valid
+            ? motion.waitingFor && !motion.outOfSync
+              ? '双臂对齐'
+              : phaseLabels[motion.stage]
+            : motion
+              ? '计数暂停'
+              : status;
 
   function leave() {
     if (saving) return;
@@ -151,28 +152,31 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
               )}
             </div>
           )}
-          {running && guide && !clean && (
+          {running && guide && !reading.hasSegments && !clean && (
             <div
               className="framing-guide"
               style={{ '--ratio': reading.aspect } as CSSProperties}
-              data-ready={guide === 'steady'}
               aria-hidden="true"
-            >
-              <CameraGuide />
-            </div>
+            />
           )}
           <div className="practice-overlay" data-clear={active && clean && !reading?.trial}>
             <span className="practice-quality" data-state={reliability?.status}>
               <i />
               {sample
                 ? '教学素材'
-                : guide
-                  ? '站位检查'
-                  : held
-                    ? '调整识别'
-                    : reading?.state === 'DEGRADED'
-                      ? '肩角可用'
-                      : status}
+                : lost
+                  ? reading.hasSegments
+                    ? '追踪中 · 暂停计数'
+                    : '寻找人体'
+                  : reading?.hasSegments && (held || reliability?.status === 'invalid')
+                    ? '局部追踪'
+                    : guide
+                      ? '站位检查'
+                      : held
+                        ? '调整识别'
+                        : reading?.state === 'DEGRADED'
+                          ? '肩角可用'
+                          : status}
             </span>
             {guide && reading?.trial && (
               <button className="practice-mirror" onClick={session.skipTrial}>
@@ -196,9 +200,9 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                 ? reading && !reading.hasMask
                   ? '等待人体轮廓'
                   : focus
-                : model === 'lite'
-                  ? '轻量模型'
-                  : '完整模型'}
+                : active
+                  ? '上肢追踪'
+                  : '双臂自然下垂'}
           </span>
         </div>
         <Layers settings={settings} set={setSettings} />
@@ -231,16 +235,6 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                   onChange={event => setPlannedReps(event.currentTarget.value)} />
               </label>
               {plannedReps !== '' && !targetCount && <small>请输入 1 到 999 之间的整数，或留空。</small>}
-              <fieldset className="practice-options">
-                <legend>识别模型</legend>
-                <div>
-                  {(['full', 'lite'] as const).map((value) => (
-                    <button key={value} aria-pressed={model === value} onClick={() => setModel(value)}>
-                      {value === 'full' ? '完整 · Full' : '轻量 · Lite'}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
             </>
           ) : (
             <dl className="practice-values">
@@ -281,7 +275,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
           {idle && (
             <div className="studio-tip">
               <strong>三角肌中束</strong>
-              <p>选择下方视图，观察肩部、胸廓与双臂的运动。角度来自二维投影，肌群颜色仅供示意。</p>
+              <p>肩、肘和髋入画后可开始计数。角度来自二维投影，肌群颜色仅供示意。</p>
               <button
                 className="try-visual"
                 onClick={() => {
