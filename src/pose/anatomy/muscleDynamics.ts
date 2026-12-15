@@ -65,7 +65,17 @@ export function muscleDriver() {
     const shoulder = p[11 + i];
     // Use a parallel to the trunk centreline to avoid adding the shoulder/hip
     // width difference to the visual excursion. Do not alter reported angles.
-    const trunk = l && r && h && k && shoulder ? mix(h, k) : null;
+    // A shoulder-line perpendicular provides a visual axis if the waist
+    // leaves the frame. It never supplies a missing pose landmark.
+    const trunk =
+      l && r
+        ? h && k
+          ? mix(h, k)
+          : {
+              x: (l.x + r.x) / 2 - (l.y - r.y),
+              y: (l.y + r.y) / 2 + (l.x - r.x),
+            }
+        : null;
     const a =
       trunk && l && r && shoulder
         ? jointAngle(p[13 + i], shoulder, {
@@ -77,8 +87,8 @@ export function muscleDriver() {
       last = -Infinity;
       return { tension: 0, confidence: 0 };
     }
-    const quality = Math.min(...[11, 12, 13 + i, 23, 24].map((id) => frame.landmarks[id]?.visibility ?? 0));
-    const reliable = smooth((quality - 0.5) / 0.34);
+    const quality = Math.min(...[11, 12, 13 + i].map((id) => frame.landmarks[id]?.visibility ?? 0));
+    const reliable = smooth((quality - 0.46) / 0.38) * (h && k ? 1 : 0.79);
     const reset = dt > 210 || dt <= 0;
     velocity = reset ? 0 : approach(velocity, clamp(((a - angle) * 1000) / dt, -150, 150), dt, 85);
     const height = smooth((a - 10) / 77);

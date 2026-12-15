@@ -57,7 +57,7 @@ async function showDemo() {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   render(<MemoryRouter initialEntries={[practicePath]}><App /></MemoryRouter>);
   const entry = screen.getByRole('button', { name: '查看动作示范' });
-  fireEvent.click(screen.getByText(/Lite/));
+  expect(screen.queryByText(/Lite|Full|识别模型/)).toBeNull();
   fireEvent.click(screen.getByText('镜像开'));
   fireEvent.click(entry);
   const dialog = await screen.findByRole('dialog', { name: '站姿双哑铃侧平举' });
@@ -91,7 +91,7 @@ it('keeps the demo out of the live pipeline and resets focus without losing pref
   fireEvent.ended(video);
   fireEvent.click(screen.getByText('退出'));
   expect(document.activeElement).toBe(entry);
-  expect(screen.getByText(/Lite/).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByText(/Lite|Full|识别模型/)).toBeNull();
   expect(screen.getByText('镜像关')).toBeDefined();
   expect(openFrontCamera).not.toHaveBeenCalled();
   expect(createPoseDetector).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ it('starts capture in the click handler and preserves the original denial and re
   fireEvent.ended(video);
   fireEvent.click(within(dialog).getByText('开始动作捕捉'));
   expect(openFrontCamera).toHaveBeenCalledTimes(1);
-  expect(createPoseDetector).toHaveBeenCalledWith('lite');
+  expect(createPoseDetector).toHaveBeenCalledWith('full');
   expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByText(/摄像头权限被拒绝/);
   await act(async () => fireEvent.click(screen.getByText('开启摄像头并开始')));
