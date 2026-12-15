@@ -30,7 +30,7 @@ async function click(name: RegExp) {
   fireEvent.click(await screen.findByRole('button', { name }));
 }
 
-async function startSession(path = '/session/bilateral-raise') {
+async function startSession(path = '/session/bilateral-raise', target?: number) {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -42,6 +42,9 @@ async function startSession(path = '/session/bilateral-raise') {
   vi.stubGlobal('cancelAnimationFrame', () => { nextFrame = undefined; });
   render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: /^(左臂|右臂)$/ })).toBeNull();
+  if (target !== undefined) {
+    fireEvent.change(screen.getByRole('spinbutton', { name: '本次目标次数' }), { target: { value: target } });
+  }
   await click(/开启摄像头/);
   await screen.findByRole('button', { name: /暂停/ });
 
@@ -118,9 +121,9 @@ it('shows anatomical angles and stable shortfalls, then clears them when lowerin
   expect(left.textContent).toContain('63°还差 7°');
   expect(right.textContent).toContain('58°还差 12°');
   expect(screen.getByText('计次区下限 70°')).toBeDefined();
-  expect(screen.getByRole('status').textContent).toBe('双臂继续向两侧抬起');
+  expect(screen.getByRole('status').textContent).toBe('慢慢向两侧抬起双臂。');
   pose(push, 63, 58);
-  expect(screen.getByRole('status').textContent).toMatch(/^右臂距计次区更远/);
+  expect(screen.getByRole('status').textContent).toContain('右臂可以再抬一点');
   await click(/镜像开/);
   expect(right.textContent).toContain('58°');
 
@@ -164,7 +167,7 @@ it('saves unequal left and right angles through a mirror change and reloads the 
   cleanup();
   render(<MemoryRouter initialEntries={[`/report/${record.id}`]}><App /></MemoryRouter>);
   await screen.findByRole('heading', { name: '双臂角度时序' });
-  expect(screen.getByText(/你完成了 1 次，其中 1 次的数据足够做详细分析/)).toBeDefined();
+  expect(screen.getByText('你完成了 1 次。')).toBeDefined();
   expect(screen.getByText('实测上限').textContent).toContain('90.0°');
   expect(screen.getByText('实测下限').textContent).toContain('0.0°');
   expect(screen.getByText('计次下限').textContent).toContain('70.0°');
@@ -188,14 +191,17 @@ it('retains a configured round target and counts using the existing rule', async
     for (const angle of [45, 0]) pose(push, angle);
     expect(screen.getByText('01')).toBeDefined();
     await click(/结束练习/);
-    expect(await screen.findByText(/第 1 次左臂达到了指导目标，右臂最高到 73.0°，距指导目标还差 7.0°/)).toBeDefined();
+    expect(await screen.findByText(/第 1 次，左臂到目标了，右臂抬到 73°，离指导目标还差 7°/)).toBeDefined();
+    expect(screen.getByRole('heading', { name: '下次练习建议' })).toBeDefined();
+    expect(screen.getByText(/下次先留意右臂.*向 80° 靠近/)).toBeDefined();
     const [summary] = await createSessionRepository().list();
     expect(summary.validRepCount).toBe(1);
     expect(summary.analysis?.angleTarget).toEqual({ degrees: 80, source: 'guidance' });
     bilateralRaise.guidanceTargetDeg = 90;
     cleanup();
     render(<MemoryRouter initialEntries={[`/report/${summary.id}`]}><App /></MemoryRouter>);
-    expect(await screen.findByText(/距指导目标还差 7.0°/)).toBeDefined();
+    expect(await screen.findByText(/离指导目标还差 7°/)).toBeDefined();
+    expect(screen.getByText(/向 80° 靠近/)).toBeDefined();
   } finally {
     if (previousTarget === undefined) delete bilateralRaise.guidanceTargetDeg;
     else bilateralRaise.guidanceTargetDeg = previousTarget;
@@ -209,7 +215,7 @@ it('shows older reports without inventing a time series', async () => {
     unevaluableRepCount: 0, reliableFrameRatio: null, source: 'live',
   });
   render(<MemoryRouter initialEntries={['/report/legacy']}><App /></MemoryRouter>);
-  expect(await screen.findByText(/此记录没有保存运动时序数据/)).toBeDefined();
+  expect(await screen.findByText(/这条旧记录看不到每次手臂抬了多高/)).toBeDefined();
   expect(screen.queryByRole('heading', { name: '双臂角度时序' })).toBeNull();
 });
 
@@ -250,7 +256,7 @@ it('reports the same delayed arm when mirroring is off and requires both arms to
   pose(push, 0);
   pose(push, 45);
   for (let i = 0; i < 3; i++) pose(push, 45, 90);
-  expect(screen.getByRole('status').textContent).toContain('左臂未同步');
+  expect(screen.getByRole('status').textContent).toContain('左臂没跟上，这次未计数');
   for (const degrees of [90, 45, 0]) pose(push, degrees);
   expect(screen.getByText('00')).toBeDefined();
   completeRaise(push);
@@ -264,6 +270,28 @@ it('does not record a session when the detector never saw a person', async () =>
   await click(/结束练习/);
   expect(await createSessionRepository().list()).toEqual([]);
   expect(screen.queryByRole('heading', { name: '本次练习' })).toBeNull();
+  expect(screen.getByRole('status').textContent).toContain('这次没能记录到练习');
+});
+
+it('shows the reached goal only at the explicitly selected count', async () => {
+  const push = await startSession('/session/bilateral-raise', 2);
+  completeRaise(push);
+  expect(screen.getByText('目标 2')).toBeDefined();
+  expect(screen.getByRole('status').textContent).not.toContain('达到本次目标');
+  completeRaise(push);
+  expect(screen.getByRole('status').textContent).toBe('完成了 2 次，达到本次目标。');
+});
+
+it('saves the actual count when ending early and starts the next visit without a previous goal', async () => {
+  const push = await startSession('/session/bilateral-raise', 3);
+  completeRaise(push);
+  expect(screen.getByRole('status').textContent).not.toContain('达到本次目标');
+  await click(/结束练习/);
+  expect(await screen.findByText(/你完成了 1 次/)).toBeDefined();
+  await screen.findByRole('heading', { name: '本次练习' });
+  fireEvent.click(screen.getByRole('link', { name: '再练一次' }));
+  expect((screen.getByRole('spinbutton', { name: '本次目标次数' }) as HTMLInputElement).value).toBe('');
+  expect(screen.getByRole('status').textContent).toContain('面对镜头站好');
 });
 
 it('releases the camera in the background and waits for a manual restart', async () => {
@@ -283,12 +311,41 @@ it('releases the camera in the background and waits for a manual restart', async
   ]);
 });
 
+it('lets the frame-loop watchdog interrupt coaching and resumes after stable fresh frames', async () => {
+  const timers = vi.spyOn(window, 'setInterval');
+  const push = await startSession();
+  completeRaise(push);
+  expect(screen.getByText('01')).toBeDefined();
+  const watchdog = timers.mock.calls.find(([, delay]) => delay === 150)?.[0];
+  if (typeof watchdog !== 'function') throw new Error('Expected the pose frame-loop watchdog');
+
+  const now = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(now + 500);
+  act(() => watchdog());
+  clock.mockRestore();
+  expect(screen.getByRole('status').textContent).toContain('暂时没看清你的动作');
+  expect(screen.getByText('01')).toBeDefined();
+  expect(screen.getByText('左肩角度').parentElement?.textContent).toContain('—');
+
+  pose(push, 0);
+  expect(screen.getByRole('status').textContent).not.toContain('可以继续');
+  pose(push, 0);
+  expect(screen.getByRole('status').textContent).toContain('好了，可以继续练习');
+  expect(screen.getByText('01')).toBeDefined();
+});
+
 it('stops and releases the active camera when leaving the practice page', async () => {
+  const timers = vi.spyOn(window, 'setInterval');
+  const clear = vi.spyOn(window, 'clearInterval');
   const push = await startSession();
   pose(push, 0);
+  const sessionIds = timers.mock.calls.flatMap(([, delay], i) =>
+    delay === 150 || delay === 250 ? [timers.mock.results[i].value] : []);
+  expect(sessionIds).toHaveLength(2);
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   await click(/返回练习项目/);
   expect(screen.queryByRole('button', {name:/暂停/})).toBeNull();
   expect(camera.stop).toHaveBeenCalledTimes(1);
+  for (const id of sessionIds) expect(clear).toHaveBeenCalledWith(id);
   expect(await createSessionRepository().list()).toEqual([]);
 });

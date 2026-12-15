@@ -1,4 +1,4 @@
-import { angleShortfall, displayShortfall, targetName } from './angleTarget';
+import { angleShortfall, displayShortfall } from './angleTarget';
 import type { AngleTarget } from './types';
 import type { MotionStage } from '../types';
 
@@ -18,15 +18,14 @@ function focusFor([left, right]: Pair): Focus {
 }
 
 function messageFor(focus: Focus, target: AngleTarget) {
-  const name = targetName(target);
   const reached = target.source === 'guidance' ? '已达到指导目标' : '已进入计次区';
   switch (focus) {
     case 'reached': return `双臂${reached}`;
     case 'left-reached': return `左臂${reached}，右臂再抬一点`;
     case 'right-reached': return `右臂${reached}，左臂再抬一点`;
-    case 'right': return `右臂距${name}更远，双臂继续抬起`;
-    case 'left': return `左臂距${name}更远，双臂继续抬起`;
-    case 'even': return `双臂都还差一点，继续抬向${name}`;
+    case 'right': return '继续慢慢抬起，右臂可以再抬一点。';
+    case 'left': return '继续慢慢抬起，左臂可以再抬一点。';
+    case 'even': return '双臂再一起抬高一点。';
   }
 }
 

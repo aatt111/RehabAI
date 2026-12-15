@@ -17,7 +17,7 @@
   outline: 3px solid #ffb87d;
   outline-offset: 2px;
 }
-.studio button:not(.practice-feedback) {
+.studio button {
   transition: background 0.15s;
 }
 .studio .practice-header .capture-settings,
@@ -46,7 +46,7 @@
 }
 .studio .practice-panel {
   min-height: 0;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: #11252a;
   border: 1px solid var(--edge);
   border-radius: 22px;
@@ -135,6 +135,32 @@
 .studio .practice-values > :nth-child(2) dd {
   font-size: 16px;
 }
+.practice-count-goal {
+  display: block;
+  margin-top: .25em;
+  color: var(--ash);
+  font-size: .72rem;
+}
+.practice-goal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: .95rem;
+}
+.practice-goal input {
+  width: 5.5rem;
+  min-height: 44px;
+  padding: 4px 8px;
+  color: inherit;
+  background: #0b1b20;
+  border: 1px solid #426368;
+  border-radius: 8px;
+  font: inherit;
+}
+.practice-goal input::placeholder { color: var(--ash); }
+.practice-goal input[aria-invalid='true'] { border-color: #ffb87d; }
+.practice-goal input:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
 .studio .practice-values dd.practice-angle-delta {
   block-size: 1.4em;
   min-height: 0;
@@ -146,16 +172,53 @@
   white-space: nowrap;
 }
 .studio .practice-feedback {
-  background: #143637;
-  border: 1px solid #2c514f;
-  color: #abedda;
-  font-size: 15px;
-  min-height: 52px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 3px;
+  align-items: start;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid #365358;
+  border-radius: 13px;
+  background: #173438;
+  color: #ecf9f4;
+  font-size: clamp(1rem, 1.8vw, 1.23rem);
+  line-height: 1.4;
+  block-size: calc(4.2em + 56px);
 }
-.studio .practice-feedback[data-alert='true'] {
-  background: #3d2b20;
-  color: #ffd19c;
-  border-color: #604832;
+.studio .practice-feedback[data-priority='0'],
+.studio .practice-feedback[data-priority='1'] {
+  background: #392e24;
+  border-color: #826546;
+  color: #ffe1b8;
+}
+.practice-coach-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: .78rem;
+  font-weight: 700;
+  color: #b6dfd5;
+}
+.practice-feedback:is([data-priority='0'], [data-priority='1']) .practice-coach-heading { color: #ffe1b8; }
+.practice-coach-heading button {
+  min-width: 44px;
+  min-height: 40px;
+  margin: -6px -8px -5px 0;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+.studio .practice-feedback [role='status'] {
+  margin: 0;
+  min-width: 0;
+  max-height: 100%;
+  align-self: center;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  font-weight: 620;
 }
 .studio .practice-details {
   color: #193937;
@@ -370,13 +433,8 @@
     font-size: 23px;
     min-height: 24px;
   }
-  .studio .practice-feedback {
-    min-height: 42px;
-    padding: 6px 9px;
-    font-size: 14px;
-  }
   .studio .practice-actions button {
-    min-height: 42px;
+    min-height: 44px;
     font-size: 14px;
   }
   .studio .practice-values {
@@ -446,21 +504,6 @@
   }
 }
 
-.studio .practice-panel-controls .practice-feedback {
-  font-size: clamp(1.05rem, 2vw, 1.28rem);
-  line-height: 1.35;
-  block-size: calc(4.05em + 12px);
-  padding-block: 6px;
-}
-.studio .practice-feedback [role='status'] {
-  min-width: 0;
-  max-block-size: 4.05em;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-}
-@media (orientation: landscape) and (max-height: 540px) {
-  .studio .practice-panel-controls .practice-feedback { font-size: 1rem; }
-}
 @media (orientation: landscape) and (max-height: 540px) {
   .practice.studio {
     gap: 6px;
@@ -477,8 +520,7 @@
     min-height: 40px;
   }
   .studio .practice-feedback {
-    min-height: 38px;
-    font-size: 13px;
+    font-size: 1rem;
   }
   .practice.studio .motion-plot svg {
     height: 44px;
@@ -492,6 +534,12 @@
   .studio .practice-clock {
     font-size: 14px;
   }
+}
+@media (max-width: 360px) {
+  .studio .practice-feedback { block-size: calc(5.6em + 56px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio button { transition: none; }
 }
 .studio .practice-overlay[data-clear='true'] {
   display: none;

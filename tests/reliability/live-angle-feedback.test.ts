@@ -18,7 +18,7 @@ describe('live bilateral angle feedback', () => {
     const guided = createLiveAngleFeedback(resolveAngleTarget(80));
     guided(frame(0, 72, 62, 'holding'));
     expect(guided(frame(180, 72, 62, 'holding'))).toMatchObject({
-      remaining: [8, 18], instruction: '右臂距指导目标更远，双臂继续抬起',
+      remaining: [8, 18], instruction: '继续慢慢抬起，右臂可以再抬一点。',
     });
   });
 
@@ -26,7 +26,7 @@ describe('live bilateral angle feedback', () => {
     const live = createLiveAngleFeedback(resolveAngleTarget(80));
     expect(live(frame(0, 74, 68))?.instruction).toBe('');
     const stable = live(frame(180, 74, 68))!.instruction;
-    expect(stable).toContain('右臂距指导目标更远');
+    expect(stable).toContain('右臂可以再抬一点');
     expect(live(frame(210, 61, 76))).toMatchObject({ remaining: [19, 4], instruction: stable });
     expect(live(frame(240, 80, 82))?.instruction).toBe(stable);
     expect(live(frame(280, 74, 69))?.instruction).toBe(stable);

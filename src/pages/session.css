@@ -161,19 +161,7 @@
 }
 .practice-values > :first-child dd { color: var(--green); font-size: clamp(34px, 10vw, 46px); }
 .practice-values > :nth-child(2) dd { font-size: clamp(18px, 5.45vw, 24px); }
-.practice-feedback {
-  padding: 10px 12px;
-  justify-content: space-between;
-  text-align: left;
-  color: #125a50;
-  background: #e2f3eb;
-  border: 0;
-  font-size: clamp(15px, 4.2vw, 18px);
-  min-height: 64px;
-}
-.practice-feedback:hover { background: #d7eee3; }
 .practice-angle-reference { block-size: 1.4em; line-height: 1.4; margin: 0; color: var(--ash, #456079); font-size: 1rem; }
-.practice-feedback[data-alert="true"] { color: #774616; background: #fff0d8; }
 .practice-actions button { padding: 0 8px; min-height: 54px; font-size: 17px; border-radius: 15px; }
 .practice-actions .practice-end { background: #fff; color: #a23d35; border-color: #eacac5; }
 .practice-actions .practice-end:hover { background: #fff2ee; }
@@ -194,7 +182,6 @@
   .practice { --gap: 8px; padding-block: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom)); }
   .practice-note { display: none; }
   .practice-actions button { min-height: 48px; }
-  .practice-feedback { padding-block: 6px; min-height: 56px; }
   .practice-values { padding-block: 6px; }
 }
 @media (min-width: 900px), (orientation: landscape) and (min-width: 540px) {
@@ -208,7 +195,6 @@
   .practice-header { grid-column: 1/-1; }
   .practice-panel { align-content: center; }
   .practice-values > :nth-child(2) dd { font-size: clamp(17px, 2vw, 22px); }
-  .practice-feedback { font-size: 16px; }
   .practice-values dt { font-size: 13px; }
   .practice-values > :nth-child(n+3) dd { font-size: clamp(21px, 2.4vw, 26px); }
   .practice-actions button { font-size: 16px; }
@@ -280,7 +266,6 @@
 @media (orientation:landscape) and (max-height:540px) {
   .practice { grid-template-columns:minmax(0,1fr) clamp(244px,32vw,300px); min-height:0; gap:7px; }
   .practice-view { border-radius:14px; }
-  .practice-feedback { font-size:14px; min-height:48px; }
   .practice-actions {gap:6px}
   .practice .practice-actions button { padding:4px; gap:3px; font-size:14px; min-height:44px; }
   .practice[data-mode=idle] .practice-actions svg {display:none}

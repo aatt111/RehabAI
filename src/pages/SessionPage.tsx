@@ -2,60 +2,31 @@ import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraGuide from '../components/CameraGuide';
 import { bilateralRaise, exercises, legacyArmId } from '../config';
-import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg, type BilateralResult } from '../motion';
+import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg } from '../motion';
 import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
 import { targetName } from '../analysis/angleTarget';
-import type { ExerciseConfig, MotionStage } from '../types';
+import { lifecyclePrompt, phaseLabels } from '../coaching/live';
+import type { ExerciseConfig } from '../types';
 import { CaptureSettings, CaptureDiagnostics } from './CaptureTools';
-import { instruction } from '../pose/framing';
 import './session.css';
 import { preset } from '../pose/anatomy/geometry';
 import { Layers, Analysis } from '../pose/anatomy/Controls';
 import SampleView, { type DemoReading } from '../pose/anatomy/SampleView';
 
-const phaseLabels: Record<MotionStage, string> = {
-  unknown: '等待起点',
-  ready: '准备就绪',
-  raising: '抬起中',
-  holding: '到达目标',
-  returning: '放下中',
-};
-const phaseHints: Record<MotionStage, string> = {
-  unknown: '双臂放在身体两侧，等待确认起点',
-  ready: '起点已确认，双臂一起向两侧抬起',
-  raising: '双臂正在向两侧抬起',
-  holding: '双臂已到目标区，可以一起放下',
-  returning: '双臂都回到身体两侧后计一次',
-};
-
-function motionHint(motion: BilateralResult) {
-  if (!motion.valid) return '双臂回到起点，等待重新识别';
-  if (!motion.waitingFor) return phaseHints[motion.stage];
-  const arm = motion.waitingFor === 'left' ? '左臂' : '右臂';
-  if (motion.outOfSync) return arm + '未同步，本轮不计。请双臂回到起点';
-  switch (motion.stage) {
-    case 'ready':
-      return arm + '还未抬起';
-    case 'raising':
-      return arm + '还未到达目标区';
-    case 'holding':
-      return arm + '还未放下';
-    default:
-      return arm + '还未回到起点';
-  }
-}
-
 function degrees(value?: number | null) {
   return value == null ? '—' : Math.round(value) + '°';
 }
-const qualityLabels = { reliable: '识别可信', limited: '识别受限', invalid: '未识别' };
+const qualityLabels = { reliable: '画面清晰', limited: '画面部分不清', invalid: '未看清' };
 function clock(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
 function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const navigate = useNavigate();
+  const [plannedReps, setPlannedReps] = useState('');
+  const parsedGoal = Number(plannedReps);
+  const targetCount = Number.isInteger(parsedGoal) && parsedGoal >= 1 && parsedGoal <= 999 ? parsedGoal : undefined;
   const [mirror, setMirror] = useState(true);
   const details = useRef<HTMLDialogElement>(null);
   const [settings, setSettings] = useState(() => preset(4));
@@ -65,13 +36,13 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   useLayoutEffect(() => {
     view.current = { settings, mirror };
   }, [settings, mirror]);
-  const session = usePracticeSession(exercise, 'full', view);
+  const mounted = useRef(false);
+  const session = usePracticeSession(exercise, 'full', view, targetCount);
   const {
     videoRef,
     canvasRef,
     mode,
     reading,
-    message,
     seconds,
     count,
     start,
@@ -91,9 +62,13 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const saving = mode === 'saving';
   const angleFeedback = running && !sample ? reading?.angleFeedback : undefined;
   const reference = targetName(session.angleTarget);
+  const coach = (running && !sample ? session.liveCoach : undefined)
+    ?? lifecyclePrompt(sample ? (demo ? 'sample' : 'sample-loading') : mode, sample ? undefined : session.notice);
 
   useLayoutEffect(() => {
+    mounted.current = true;
     if (window.scrollY) window.scrollTo(0, 0);
+    return () => { mounted.current = false; };
   }, []);
 
   const status = paused
@@ -115,34 +90,16 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
     : guide
       ? '站位检查'
       : held
-        ? '暂存中'
+        ? '等待看清'
         : lost
           ? '计数暂停'
           : motion?.valid
             ? motion.waitingFor && !motion.outOfSync
-              ? '等待同步'
+              ? '双臂对齐'
               : phaseLabels[motion.stage]
             : motion
               ? '计数暂停'
               : status;
-  function feedback() {
-    if (sample) return demo ? 'V6.1 模型投影 · 不记录练习' : '正在载入示范片…';
-    if (saving) return '正在保存练习记录…';
-    if (message) return message;
-    if (paused) return '已保留次数，继续时请先回到起点';
-    if (idle) return '正对镜头，给双臂留出展开空间';
-    if (!reading) return '等待识别，请保持上半身入画';
-    if (!reading.hasSegments && !guide) return '正在重新识别，请让双肩和双肘入画';
-    if (guide) return instruction(guide, mirror);
-    if (reading.state === 'LOST' && !reading.motion.outOfSync && reading.positionHint)
-      return reading.positionHint;
-    if (reading.hint) return reading.hint;
-    if (held) return '正在恢复识别，请保持肩、肘和髋入画';
-    if (angleFeedback?.remaining) return angleFeedback.instruction || '双臂继续向两侧抬起';
-    if (!reading.motion.valid && reading.angleQuality.status !== 'reliable')
-      return '请让肩、肘和髋入画，等待识别';
-    return motionHint(reading.motion);
-  }
 
   function leave() {
     if (saving) return;
@@ -153,7 +110,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
 
   async function finish() {
     const id = await saveSession();
-    if (id) navigate(`/report/${id}`);
+    if (id && mounted.current) navigate(`/report/${id}`);
   }
 
   return (
@@ -252,16 +209,41 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
       </div>
 
       <div className="practice-panel">
+        <section className="practice-feedback" data-priority={coach.priority} aria-label="数字教练">
+          <div className="practice-coach-heading">
+            <span>数字教练</span>
+            <button type="button" aria-label="画面与计数说明" aria-haspopup="dialog"
+              onClick={() => details.current?.showModal()}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5m0-9v.5" />
+              </svg>
+            </button>
+          </div>
+          <p role="status" aria-atomic="true">{coach.text}</p>
+        </section>
         <div className="practice-panel-content" role="region" aria-label="练习数据" tabIndex={0}>
           <div className="motion-title">
-            <span>{active ? '运动分析' : '练习准备'}</span>
-            <small>{sample ? '模型投影' : active ? '摄像头投影' : '正面机位'}</small>
+            <span>{active ? '练习进度' : '练习准备'}</span>
           </div>
-          {!idle && (
+          {idle ? (
+            <>
+              <label className="practice-goal">
+                <span>本次目标次数</span>
+                <input type="number" min="1" max="999" step="1" inputMode="numeric" placeholder="选填"
+                  value={plannedReps} aria-invalid={plannedReps !== '' && !targetCount}
+                  onChange={event => setPlannedReps(event.currentTarget.value)} />
+              </label>
+              {plannedReps !== '' && !targetCount && <small>请输入 1 到 999 之间的整数，或留空。</small>}
+            </>
+          ) : (
             <dl className="practice-values">
               <div>
-                <dt>有效次数</dt>
-                <dd>{String(sample ? (demo?.count ?? 0) : count).padStart(2, '0')}</dd>
+                <dt>完成次数</dt>
+                <dd>
+                  {String(sample ? (demo?.count ?? 0) : count).padStart(2, '0')}
+                  {!sample && targetCount && <small className="practice-count-goal">目标 {targetCount}</small>}
+                </dd>
               </div>
               <div>
                 <dt>当前阶段</dt>
@@ -310,21 +292,9 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
           )}
         </div>
         <div className="practice-panel-controls">
-          <button
-            className="practice-feedback"
-            data-alert={Boolean((message && !opening) || (reading?.state === 'LOST' && !guide))}
-            aria-haspopup="dialog"
-            onClick={() => details.current?.showModal()}
-          >
-            <span role="status">{feedback()}</span>
-            <svg viewBox="0 0 24 24" aria-label="识别说明">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 11v5m0-9v.5" />
-            </svg>
-          </button>
           <div className="practice-actions">
             {idle && (
-              <button onClick={start}>
+              <button onClick={start} disabled={plannedReps !== '' && !targetCount}>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <rect x="2" y="5" width="14" height="14" rx="3" />
                   <path d="m16 10 6-4v12l-6-4" />

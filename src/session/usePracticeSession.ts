@@ -2,7 +2,7 @@ import { startFrameLoop } from '../pose/frameLoop';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPracticeTracker, type PracticeSample } from './raiseTracking';
 import { createDiagnostics } from './diagnostics';
-import { framing, instruction } from '../pose/framing';
+import { framing } from '../pose/framing';
 import { createDisplayFilter } from '../pose/display';
 import { createOverlay } from '../pose/anatomy/overlay';
 import { silhouette } from '../pose/anatomy/matte';
@@ -15,6 +15,7 @@ import { createSessionRecorder } from '../analysis/recorder';
 import { resolveAngleTarget } from '../analysis/angleTarget';
 import type { AngleTarget } from '../analysis/types';
 import { createLiveAngleFeedback, type LiveAngleFeedback } from '../analysis/liveAngleFeedback';
+import { createLiveCoach, type CoachNotice, type CoachPrompt } from '../coaching/live';
 import { createSessionRepository } from '../storage';
 import type { ExerciseConfig, SessionSummary } from '../types';
 
@@ -26,7 +27,6 @@ interface Reading extends PracticeSample {
   visual: LiveMetrics;
   hasMask: boolean;
   hasSegments: boolean;
-  positionHint?: string;
 }
 
 function newTotals(angleTarget: AngleTarget) {
@@ -43,18 +43,20 @@ function newTotals(angleTarget: AngleTarget) {
   };
 }
 
-function failureMessage(error: unknown) {
-  if (!(error instanceof Error)) return '启动失败，请检查摄像头和模型资源。';
-  if (error.name === 'NotAllowedError') return '摄像头权限被拒绝。请在浏览器设置中允许本页面访问摄像头。';
-  if (error.name === 'NotFoundError') return '没有检测到摄像头设备。';
-  if (error.name === 'NotReadableError') return '摄像头正被其他应用占用，或设备暂时无法读取。';
-  return error.message;
+function failureNotice(error: unknown): CoachNotice {
+  if (error instanceof Error) {
+    if (error.name === 'NotAllowedError') return 'cameraPermission';
+    if (error.name === 'NotFoundError') return 'cameraMissing';
+    if (error.name === 'NotReadableError') return 'cameraBusy';
+  }
+  return 'startupFailed';
 }
 
 export function usePracticeSession(
   exercise: ExerciseConfig,
   model: PoseModel,
   view: { current: { settings: Settings; mirror: boolean } },
+  targetCount?: number,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -68,19 +70,21 @@ export function usePracticeSession(
   const release = useRef<(() => void) | null>(null);
   const saving = useRef(false);
   const [mode, setMode] = useState<Mode>('idle');
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<CoachNotice>();
+  const [liveCoach, setLiveCoach] = useState<CoachPrompt>();
   const [seconds, setSeconds] = useState(0);
   const [count, setCount] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
 
   const resumeToken = useRef(0);
-  const pause = useCallback((reason = '') => {
+  const pause = useCallback((reason?: CoachNotice) => {
     resumeToken.current++;
     release.current?.();
     setSeconds(Math.floor(totals.current.durationMs / 1000));
     setMode(totals.current.startedAt ? 'paused' : 'idle');
     setReading(null);
-    setMessage(reason);
+    setLiveCoach(undefined);
+    setNotice(reason);
   }, []);
 
   const canResume = useEffectEvent(() => mode === 'running');
@@ -93,7 +97,7 @@ export function usePracticeSession(
     function hide() {
       if (!release.current) return;
       pending = canResume();
-      pause('页面已切到后台，摄像头已关闭。');
+      pause('background');
     }
     async function visibilityChanged() {
       if (document.hidden) return hide();
@@ -128,9 +132,11 @@ export function usePracticeSession(
 
     resumeToken.current++;
     setMode('opening');
-    setMessage('请允许浏览器使用摄像头');
+    setNotice(undefined);
+    setLiveCoach(undefined);
     const stats = totals.current;
     let previousCount = stats.count;
+    const coach = createLiveCoach(previousCount, targetCount);
     let averageCost = 0;
     let maskLimit = 384;
     const matte = silhouette();
@@ -139,7 +145,6 @@ export function usePracticeSession(
     detector.useSegmentation?.((t, mask) => {
       if (view.current.settings.muscles || view.current.settings.deep) matte.update(t, mask, maskLimit);
     });
-    let interrupted = false;
     const listeners = new AbortController();
 
     let tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
@@ -200,14 +205,13 @@ export function usePracticeSession(
       stream.getVideoTracks()[0]?.addEventListener(
         'ended',
         () => {
-          if (!stopped) pause('摄像头已断开，请检查设备后继续。');
+          if (!stopped) pause('disconnected');
         },
         { once: true, signal: listeners.signal },
       );
       video.srcObject = stream;
       await video.play();
       if (stopped) return;
-      setMessage('正在加载姿态模型…');
       await detector.initialize();
       if (stopped) return;
 
@@ -216,15 +220,13 @@ export function usePracticeSession(
         if (segmentStart !== undefined)
           setSeconds(Math.floor((stats.durationMs + performance.now() - segmentStart) / 1000));
       }, 250);
-      setMessage('');
       setMode('running');
       cancelFrame = startFrameLoop(video, detector, {
         interrupted(reason) {
-          interrupted = true;
           diagnostics.interrupted(reason);
           canvas.width = 0;
           setReading(null);
-          setMessage('正在恢复识别，请保持上半身入画');
+          setLiveCoach(coach.interrupt(performance.now()));
         },
         restored() {
           diagnostics.restored();
@@ -238,12 +240,11 @@ export function usePracticeSession(
           overlay = createOverlay(canvas, matte, video);
           lastRender = -Infinity;
         },
-        failed: pause,
+        failed(reason) {
+          pause('interrupted');
+          diagnostics.interrupted(reason);
+        },
         frame(frame, latency, presented) {
-          if (interrupted) {
-            interrupted = false;
-            setMessage('');
-          }
           const now = frame.timestampMs;
           const begin = performance.now() - latency;
           const sample = tracker.update(frame);
@@ -299,14 +300,21 @@ export function usePracticeSession(
                 }
               : undefined,
           );
+          const position = sample.state === 'LOST' && !motion.outOfSync ? framing(frame) : undefined;
+          const prompt = coach.update({
+            now, state: sample.state, guide: sample.guide, position, present: frame.landmarks.length > 0,
+            motion, wrist: sample.suppressWrist, angleCue: angleFeedback?.instruction, count: stats.count,
+            guidanceRemaining: stats.angleTarget.source === 'guidance' && angleFeedback?.remaining?.some(value => value > 0),
+          });
           const key = [
             Boolean(angleFeedback),
-            angleFeedback?.instruction,
+            prompt.id,
+            prompt.text,
             motion.stage,
             motion.repCount,
             motion.waitingFor,
             sample.guide,
-            sample.hint,
+            sample.state,
             hasSegments,
             hasMask,
           ].join('/');
@@ -314,6 +322,7 @@ export function usePracticeSession(
             lastRender = now;
             lastKey = key;
             setCount(stats.count);
+            setLiveCoach(prompt);
             const observations = (['left', 'right'] as const).flatMap((side, i) =>
               sample.suppressWrist[i] || !motion.valid
                 ? []
@@ -321,9 +330,7 @@ export function usePracticeSession(
                     (text) => (side === 'left' ? '左臂 · ' : '右臂 · ') + text,
                   ),
             );
-            const position = sample.state === 'LOST' ? framing(frame) : 'ready';
             setReading({
-              positionHint: position === 'ready' ? undefined : instruction(position, mirror),
               ...sample,
               angleFeedback,
               observations,
@@ -336,7 +343,7 @@ export function usePracticeSession(
         },
       });
     } catch (error) {
-      if (!stopped) pause(failureMessage(error));
+      if (!stopped) pause(failureNotice(error));
     }
   }
 
@@ -344,17 +351,19 @@ export function usePracticeSession(
     if (saving.current) return;
     resumeToken.current++;
     if (!totals.current.startedAt) {
-      pause();
+      pause('noData');
       return;
     }
     release.current?.();
     setReading(null);
+    setLiveCoach(undefined);
+    setNotice(undefined);
     const stats = totals.current;
     if (!stats.hasMotionData) {
       totals.current = newTotals(angleTarget);
       setSeconds(0);
       setMode('idle');
-      setMessage('未识别到可分析的姿态，本次未保存。请调整站位后重试。');
+      setNotice('noData');
       return;
     }
 
@@ -377,7 +386,7 @@ export function usePracticeSession(
       return summary.id;
     } catch {
       setMode('paused');
-      setMessage('本地保存失败，请检查存储空间，再点结束练习重试。');
+      setNotice('saveFailed');
     } finally {
       saving.current = false;
     }
@@ -398,7 +407,8 @@ export function usePracticeSession(
     seconds,
     count,
     reading,
-    message,
+    notice,
+    liveCoach,
     start,
     pause,
     finish,

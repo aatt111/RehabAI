@@ -107,7 +107,7 @@ it('starts capture in the click handler and preserves the original denial and re
   expect(openFrontCamera).toHaveBeenCalledTimes(1);
   expect(createPoseDetector).toHaveBeenCalledWith('full');
   expect(screen.queryByRole('dialog')).toBeNull();
-  await screen.findByText(/摄像头权限被拒绝/);
+  await screen.findByText(/请在浏览器里允许使用摄像头，再试一次/);
   await act(async () => fireEvent.click(screen.getByText('开启摄像头并开始')));
   expect(openFrontCamera).toHaveBeenCalledTimes(2);
 });
