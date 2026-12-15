@@ -4,6 +4,7 @@ import { bilateralRaise, exerciseName, practicePath } from '../config';
 import type { SessionSummary } from '../types';
 import { createSessionRepository } from '../storage';
 import { AnalysisReport } from './AnalysisReport';
+import { practiceSetupTip } from '../analysis/feedback';
 
 function duration(ms: number) {
   const seconds = Math.floor(ms / 1000);
@@ -13,7 +14,7 @@ function duration(ms: number) {
 export function ReportsPage() {
   const [items, setItems] = useState<SessionSummary[]>([]);
   useEffect(() => { void createSessionRepository().list().then(setItems); }, []);
-  return <div className="content-page"><p className="eyebrow">练习报告 · 本地记录</p><h1>练习报告</h1><p className="lead">只汇总实际保存的会话，不使用示例数字填充图表。</p>
+  return <div className="content-page"><p className="eyebrow">本地记录</p><h1>练习报告</h1><p className="lead">回顾每次练习的次数、动作幅度和节奏。</p>
     {items.length ? <div className="record-list">{items.map(item => <Link className="record-row" to={`/report/${item.id}`} key={item.id}><span className="record-date">{new Date(item.startedAt).toLocaleString()}</span><strong>{exerciseName(item.exerciseId)} · {item.validRepCount} 次</strong><small>{duration(item.durationMs)} · {item.source === 'live' ? '摄像头实时会话' : '演示数据'}</small><span className="chevron">›</span></Link>)}</div> : <section className="empty-state"><span className="feature-icon">▥</span><h2>还没有练习报告</h2><p>结束一次摄像头练习后，报告会保存在这台设备的浏览器中。</p><Link className="button" to="/exercises">前往练习项目</Link></section>}
   </div>;
 }
@@ -32,8 +33,16 @@ export default function ReportPage() {
   return <div className="content-page report-page"><p className="eyebrow">练习报告 · {summary.source === 'live' ? '真实摄像头会话' : '演示数据'}</p><h1>本次练习</h1><p className="lead">{exerciseName(summary.exerciseId)} · {new Date(summary.startedAt).toLocaleString()}</p>
     {summary.analysis ? <AnalysisReport key={summary.id} data={summary.analysis} count={summary.validRepCount} duration={summary.durationMs} /> : <>
     <div className="report-highlight"><div><span>有效计数</span><strong>{summary.validRepCount}</strong><small>次</small></div><div><span>练习时长</span><strong>{duration(summary.durationMs)}</strong></div></div>
+    <section className="report-section analytics-recap">
+      <h2>本次练习总结</h2>
+      <p>你完成了 {summary.validRepCount} 次。这条旧记录看不到每次手臂抬了多高、用了多久。</p>
+      {summary.exerciseId === bilateralRaise.id && <div className="analytics-next-practice">
+        <h3>下次练习建议</h3>
+        <p>{practiceSetupTip}</p>
+      </div>}
+    </section>
     <section className="report-section"><h2>识别数据</h2><div className="report-stats"><div><span>可信帧占比</span><strong>{summary.reliableFrameRatio === null ? '—' : `${Math.round(summary.reliableFrameRatio * 100)}%`}</strong></div><div><span>中断周期估算</span><strong>{summary.unevaluableRepCount}</strong></div><div><span>数据来源</span><strong>{summary.source === 'live' ? '摄像头实时识别' : '演示数据'}</strong></div></div>
-      <p className="muted">此记录没有保存运动时序数据，仍可查看原有的次数、时长和识别统计。</p></section></>}
+    </section></>}
     <div className="actions"><Link className="button" to={practicePath}>{summary.exerciseId === bilateralRaise.id ? '再练一次' : '开始双臂练习'}</Link><Link className="button secondary" to="/history">查看个人记录</Link></div>
   </div>;
 }

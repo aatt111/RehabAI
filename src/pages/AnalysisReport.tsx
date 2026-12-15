@@ -152,7 +152,7 @@ function Comparisons({ data }: { data: SessionAnalysis }) {
 
 export function AnalysisReport({ data, duration, count }: { data: SessionAnalysis; duration: number; count: number }) {
   const s = data.statistics;
-  const feedback = sessionFeedback(data, count);
+  const { recap, nextPractice } = sessionFeedback(data, count);
   const total = data.frames.reliable + data.frames.limited + data.frames.invalid;
   const percent = (value: number) => total ? number(value / total * 100, '%') : '—';
   const amplitude = s.averageAmplitude[0] === null || s.averageAmplitude[1] === null ? null : (s.averageAmplitude[0] + s.averageAmplitude[1]) / 2;
@@ -164,7 +164,11 @@ export function AnalysisReport({ data, duration, count }: { data: SessionAnalysi
   return <div className="analytics-report">
     <dl className="analytics-overview">{overview.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     <section className="report-section analytics-section analytics-recap"><h2>本次练习总结</h2>
-      {feedback.map((sentence, index) => <p key={index}>{sentence}</p>)}
+      {recap.map((sentence, index) => <p key={index}>{sentence}</p>)}
+      <div className="analytics-next-practice">
+        <h3>下次练习建议</h3>
+        <p>{nextPractice}</p>
+      </div>
     </section>
     <Timeline data={data} duration={duration} />
     <Comparisons data={data} />

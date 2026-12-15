@@ -49,7 +49,9 @@ describe('V1.1 repetition and group analysis', () => {
       averageAmplitude: [80, 70], meanAmplitudeDifference: 10,
       averageDurationMs: 1000, durationCv: null, amplitudeChange: null,
     });
-    expect(sessionFeedback(report)).toContain('可评价的动作中，左右臂每次抬起的幅度平均相差 10.0°。');
+    const feedback = sessionFeedback(report);
+    expect(feedback.recap.join(' ')).toContain('右臂比另一侧少抬了 10°');
+    expect(feedback.nextPractice).toContain('先看右臂的实时角度');
   });
 
   it('describes decreasing amplitudes and faster but variable repetitions', () => {
@@ -63,10 +65,12 @@ describe('V1.1 repetition and group analysis', () => {
     });
     expect(report.statistics.durationCv).toBeCloseTo(32.66, 1);
     expect(report.statistics.amplitudeStdDev).toBeCloseTo(9.2, 1);
-    expect(sessionFeedback(report).join(' ')).not.toContain('后半段');
-    expect(sessionFeedback(report).join(' ')).toContain('第 1 次抬得最高（105.0°），第 3 次抬得最低（82.5°）');
+    expect(sessionFeedback(report).recap.join(' ')).not.toContain('后半段');
+    expect(sessionFeedback(report).recap.join(' ')).toContain('第 1 次抬得最高（约 105°），第 3 次抬得最低（约 82.5°）');
     cycle(recorder, 5100, 3, 0.6, 100, [75, 80]);
-    expect(sessionFeedback(recorder.report()).join(' ')).toMatch(/后半段的平均抬起幅度比前半段小了/);
+    const trend = sessionFeedback(recorder.report());
+    expect(trend.recap.join(' ')).toMatch(/后半段，平均每次比前半段少抬了/);
+    expect(trend.nextPractice).toContain('用前几次在练习计划内抬到的高度作参照');
   });
 
   it('does not rank an obscured peak and handles ties without inventing a higher attempt', () => {
@@ -74,9 +78,39 @@ describe('V1.1 repetition and group analysis', () => {
     cycle(recorder, 0, 0, 1, 100, [80, 90]);
     cycle(recorder, 1600, 1, 1, 100, [90, 80]);
     cycle(recorder, 3200, 2, 1, 100, [100, 105], [400, 500, 600]);
-    const text = sessionFeedback(recorder.report()).join(' ');
-    expect(text).toContain('看得清的这 2 次抬得差不多');
+    const { recap, nextPractice } = sessionFeedback(recorder.report());
+    const text = recap.join(' ');
+    expect(text).toContain('看得清的这 2 次，双臂抬到的高度差不多');
     expect(text).not.toContain('第 3 次抬得最高');
+    expect(nextPractice).toContain('勾选「先试抬一次，不计次数」');
+  });
+
+  it('describes consistent amplitude and pace from comparable repetitions without inventing an angle target', () => {
+    const recorder = createSessionRecorder();
+    for (let i = 0; i < 4; i++) cycle(recorder, i * 1800, i, 1, 100, [90, 100]);
+    const { recap, nextPractice } = sessionFeedback(recorder.report());
+    const text = recap.join(' ');
+    expect(text).toContain('每次抬到的高度和快慢都挺接近');
+    expect(text).not.toMatch(/距.*还差|过快|标准/);
+    expect(nextPractice).toContain('用这次的抬手高度和放下节奏作参照');
+  });
+
+  it('reports a faster second half as a comparison against the earlier reps, without judging the speed', () => {
+    const recorder = createSessionRecorder();
+    for (let i = 0; i < 4; i++) cycle(recorder, i * 2000, i, i < 2 ? 1.2 : .7, 100, [90, 100]);
+    const { recap, nextPractice } = sessionFeedback(recorder.report());
+    const text = recap.join(' ');
+    expect(text).toContain('后半段，平均每次比前半段快了 0.5 秒');
+    expect(text).not.toMatch(/过快|疲劳/);
+    expect(nextPractice).toContain('做到后半段时，也照这个节奏');
+  });
+
+  it('identifies which arm actually moved farther when the difference has a consistent direction', () => {
+    const recorder = createSessionRecorder();
+    for (let i = 0; i < 3; i++) cycle(recorder, i * 1800, i, 1, 100, [85, 108]);
+    const { recap, nextPractice } = sessionFeedback(recorder.report());
+    expect(recap.join(' ')).toContain('左臂比另一侧平均少抬了 13°');
+    expect(nextPractice).toContain('先看左臂的实时角度');
   });
 
   it('excludes departure angles that arrive before B confirms the raising stage', () => {
@@ -155,7 +189,7 @@ describe('V1.1 report persistence', () => {
     await repository.save({ ...legacy, id: 'current', analysis });
     expect(await repository.get('legacy')).toEqual(legacy);
     expect(await repository.get('current')).toEqual({ ...legacy, id: 'current', analysis });
-    expect(sessionFeedback((await repository.get('current'))!.analysis!).join(' ')).toContain('距指导目标还差 5.0°');
+    expect(sessionFeedback((await repository.get('current'))!.analysis!).recap.join(' ')).toContain('离指导目标还差 5°');
     localStorage.setItem('rehabai.sessions.v1', JSON.stringify([
       legacy, { ...legacy, id: 'bad', analysis: { version: 1, samples: 'bad' } },
     ]));
@@ -168,12 +202,36 @@ describe('V1.1 report persistence', () => {
     cycle(recorder, 0, 0, 1, 100, [85, 73]);
     cycle(recorder, 1700, 1, 1, 100, [84, 60], [400, 500, 600]);
     const report = { ...recorder.report(), angleTarget: { degrees: 80, source: 'guidance' as const } };
-    const text = sessionFeedback(report).join(' ');
-    expect(text).toContain('你完成了 2 次，其中 1 次的数据足够做详细分析');
-    expect(text).toContain('第 1 次左臂达到了指导目标，右臂最高到 73.0°，距指导目标还差 7.0°');
-    expect(text).toContain('有些关键时段没看清实际抬到了多高');
-    expect(text).not.toContain('还差 20.0°');
-    expect(sessionFeedback(createSessionRecorder().report()).join(' ')).toContain('没有足够的动作数据');
+    const { recap, nextPractice } = sessionFeedback(report);
+    const text = recap.join(' ');
+    expect(text).toContain('你完成了 2 次。其中 1 次拍得够完整，可以细看');
+    expect(text).toContain('第 1 次，左臂到目标了，右臂抬到 73°，离指导目标还差 7°');
+    expect(text).toContain('第 2 次有一段没拍清');
+    expect(text).not.toContain('还差 20°');
+    expect(nextPractice).toContain('如果出了画，再往后站一点');
+    expect(sessionFeedback(createSessionRecorder().report()).recap.join(' ')).toContain('没有拍到足够完整的动作');
+  });
+
+  it('explains a completed set with no usable repetitions without offering a correction', () => {
+    const recorder = createSessionRecorder();
+    cycle(recorder, 0, 0, 1, 100, [85, 55], [400, 500, 600]);
+    const report = { ...recorder.report(), angleTarget: { degrees: 80, source: 'guidance' as const } };
+    const { recap, nextPractice } = sessionFeedback(report);
+    expect(recap).toEqual(['你完成了 1 次。', '第 1 次有一段没拍清，最高抬到哪儿还没法确认。']);
+    expect(nextPractice).toContain('先试抬一次，不计次数');
+  });
+
+  it('suggests checking the saved angle only when the practice has a guidance target', () => {
+    const recorder = createSessionRecorder();
+    cycle(recorder, 0, 0, 1, 100, [85, 73]);
+    const report = recorder.report();
+    const guided = sessionFeedback({ ...report, angleTarget: { degrees: 80, source: 'guidance' } });
+    expect(guided.nextPractice).toContain('先留意右臂');
+    expect(guided.nextPractice).toContain('向 80° 靠近');
+    const counting = sessionFeedback({ ...report, angleTarget: { degrees: 80, source: 'counting' } });
+    expect(counting.recap.join(' ')).toContain('离计次区还差 7°');
+    expect(counting.nextPractice).toContain('对照屏幕上的左右角度');
+    expect(counting.nextPractice).not.toContain('80°');
   });
 
   it('retains old records if the browser rejects a larger write and rejects demo saves', async () => {

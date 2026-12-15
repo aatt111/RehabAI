@@ -70,6 +70,16 @@
 .analytics-section details { margin-top: 1rem; }
 .analytics-recap h2 { font-size: 1.3rem; }
 .analytics-recap p { max-width: 68ch; margin: .55rem 0; font-size: clamp(1.08rem, 2vw, 1.2rem); line-height: 1.7; }
+.analytics-next-practice {
+  margin-top: 1rem;
+  padding: .85rem 1rem;
+  border-inline-start: 3px solid #24846a;
+  border-radius: .5rem;
+  background: #edf7f2;
+  color: #173d35;
+}
+.analytics-next-practice h3 { margin: 0; font-size: 1.05rem; }
+.analytics-next-practice p { margin: .3rem 0 0; }
 @media (max-width: 660px) {
   .analytics-overview, .analytics-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analytics-comparison { grid-template-columns: 1fr; }
