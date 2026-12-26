@@ -1,4 +1,5 @@
-import type { MotionResult } from '../types';
+import type { PullMetrics } from '../motion/pulldown';
+import type { AngleMetric, MotionResult } from '../types';
 import { mean, summarize } from './statistics';
 import type { AnglePair, AngleSample, Quality, QualitySpan, Repetition, SessionAnalysis } from './types';
 
@@ -9,7 +10,7 @@ const recording = {
 };
 const phases = ['raising', 'holding', 'returning'] as const;
 type Phase = typeof phases[number];
-type Observation = MotionResult & { leftAngleDeg: number | null; rightAngleDeg: number | null };
+type Observation = MotionResult & { pull?: PullMetrics; leftAngleDeg: number | null; rightAngleDeg: number | null };
 type Values = [number, number];
 type PhaseData = { total: number; observed: number; travel: Values };
 const phaseData = (): PhaseData => ({ total: 0, observed: 0, travel: [0, 0] });
@@ -22,6 +23,7 @@ function newRepetition(id: number, number: number, startMs: number, startAngles:
     id, number, startMs, startAngles, peaks: [null, null] as AnglePair,
     phases: { raising: phaseData(), holding: phaseData(), returning: phaseData() },
     observed: 0, reliable: 0, difference: 0,
+    wristDrop: [null, null] as AnglePair, targetLagMs: null as number | null,
   };
 }
 
@@ -55,7 +57,8 @@ function compact(samples: AngleSample[], width: number) {
   return retained;
 }
 
-export function createSessionRecorder() {
+export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction', maxRestAngle = recording.maxRestAngle) {
+  const pulling = metric === 'elbow-flexion';
   let samples: AngleSample[] = [];
   const spans: QualitySpan[] = [];
   const repetitions: Repetition[] = [];
@@ -104,6 +107,7 @@ export function createSessionRecorder() {
     repetitions.push({
       id, number, startMs, endMs, completed, evaluable: completed && reasons.size === 0,
       reasons: [...reasons], startAngles, peaks,
+      ...(pulling ? { wristDrop: active.wristDrop, targetLagMs: active.targetLagMs } : {}),
       amplitudes: sides.map(side => peaks[side] === null || startAngles[side] === null
         ? null : Math.max(0, peaks[side]! - startAngles[side]!)) as AnglePair,
       peakDifference: validPair(peaks) ? Math.abs(peaks[0] - peaks[1]) : null,
@@ -138,7 +142,7 @@ export function createSessionRecorder() {
   function prime(timestampMs: number, motion: Observation, quality: Quality) {
     const angles: AnglePair = [motion.leftAngleDeg, motion.rightAngleDeg];
     if (!Number.isFinite(timestampMs) || !motion.valid || motion.stage !== 'ready' || quality !== 'reliable' ||
-      !validPair(angles) || Math.max(...angles) > recording.maxRestAngle) return;
+      !validPair(angles) || Math.max(...angles) > maxRestAngle) return;
     const last = rest.at(-1);
     if (last && timestampMs <= last.timeMs) return;
     const anchor = restAnchor;
@@ -172,6 +176,7 @@ export function createSessionRecorder() {
     if (before && isPhase(before.stage)) measure(before.stage, before, sample);
     if (!active && isPhase(motion.stage) && !cancelled) {
       const lastRest = rest.at(-1);
+      // Continuous slow departures can leave the rest zone long before the stage is confirmed.
       const hasBaseline = lastRest && lastRest.timeMs - rest[0].timeMs >= recording.minRestMs;
       const startAngles: AnglePair = hasBaseline
         ? [mean(rest.map(s => s.angles[0])), mean(rest.map(s => s.angles[1]))] : [null, null];
@@ -183,6 +188,10 @@ export function createSessionRecorder() {
     if (active) {
       sample.repetition = active.id;
       if (isPhase(motion.stage) && validPair(angles)) {
+        if (pulling && motion.pull) {
+          for (const side of sides) active.wristDrop[side] = Math.max(active.wristDrop[side] ?? 0, motion.pull.wristDrop[side]);
+          active.targetLagMs ??= motion.pull.targetLagMs;
+        }
         for (const side of sides) active.peaks[side] = Math.max(active.peaks[side] ?? -Infinity, angles[side]);
       }
     }
@@ -218,7 +227,7 @@ export function createSessionRecorder() {
 
   function report(): SessionAnalysis {
     return {
-      version: 1, samples: samples.length > recording.plotBudget ? compact(samples, plotWidth) : samples.slice(),
+      version: 1, ...(pulling ? { metric } : {}), samples: samples.length > recording.plotBudget ? compact(samples, plotWidth) : samples.slice(),
       spans: spans.map(item => ({ ...item })), repetitions: repetitions.slice(), frames: { ...frames },
       statistics: summarize(repetitions),
     };

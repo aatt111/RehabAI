@@ -29,7 +29,7 @@ function messageFor(focus: Focus, target: AngleTarget) {
   }
 }
 
-export function createLiveAngleFeedback(target: AngleTarget) {
+export function createLiveAngleFeedback(target: AngleTarget, useRaiseCue = true) {
   let candidate: Candidate | undefined;
   let confirmed: Focus | undefined;
   let previousTime: number | undefined;
@@ -60,7 +60,7 @@ export function createLiveAngleFeedback(target: AngleTarget) {
     else candidate.frames++;
     const stable = timeMs - candidate.since >= stability.confirmMs && candidate.frames >= stability.minFrames;
     if (stable) confirmed = focus;
-    return { angles, remaining, instruction: confirmed ? messageFor(confirmed, target) : '' };
+    return { angles, remaining, instruction: confirmed && useRaiseCue ? messageFor(confirmed, target) : '' };
   };
 }
 

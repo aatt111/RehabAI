@@ -1,0 +1,84 @@
+.pull-screen, .pull-card-art {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 44%, #265256, #0c2229);
+  overflow: hidden;
+}
+.pull-screen { height: min(42dvh, 410px); border-radius: 18px; }
+.pull-screen > span {
+  position: absolute; top: 10px; left: 12px; color: #c5e4de; font-size: 12px;
+  padding: 4px 10px; background: #071c22ca; border-radius: 16px;
+}
+.pull-figure, .practice svg.pull-figure:not(.camera-guide) {
+  width: 100%; height: 100%; display: block; stroke: none; fill: none;
+}
+.practice-view > .pull-figure { position: absolute; inset: 0; }
+.practice-view.mirrored > .pull-figure { transform: scaleX(-1); }
+.pull-back-view {
+  display: grid; justify-items: center; pointer-events: none; position: absolute;
+  right: 10px; bottom: 10px; padding: 5px; width: clamp(68px, 20%, 132px);
+  border-radius: 14px; color: #c3f6e7; background: #071c22dc; border: 1px solid #74e1bb48;
+}
+.pull-back-view small { font-size: 11px; white-space: nowrap; }
+.pull-back, .practice svg.pull-back:not(.camera-guide) {
+  width: 100%; height: auto; stroke: none; fill: none;
+}
+.pull-lesson {
+  padding: clamp(14px,3vw,26px); background: #10272e; color: white; width: min(650px, 96vw);
+  border: 1px solid #416365; border-radius: 22px; max-height: 94dvh; overscroll-behavior: contain;
+}
+.pull-lesson::backdrop { background: #03191dda; }
+.pull-lesson header, .pull-play, .pull-steps { display: flex; gap: 8px; align-items: center; }
+.pull-lesson header { justify-content: space-between; margin-bottom: 12px; }
+.pull-lesson h2 { color: #f3fffd; font-size: 20px; margin: 0; }
+.pull-lesson p { color: #edfaf8; font-size: 15px; min-height: 3.1em; margin: 14px 0 4px; }
+.pull-lesson small { color: #aed0cb; }
+.pull-play { margin: 12px 0; }
+.pull-play input { flex: 1; width: 0; min-width: 0; accent-color: #62e3c2; }
+.pull-steps button { flex: 1; }
+dialog.pull-lesson button {
+  font-size: 14px; min-height: 42px; padding: 7px 12px; color: white; background: #203e44;
+  border: 1px solid #38585d; border-radius: 12px;
+}
+dialog.pull-lesson button:hover { border-color: #62e3c2; }
+dialog.pull-lesson button[aria-pressed=true], dialog.pull-lesson .pull-begin {
+  background: #62e3c2; color: #0b2829;
+}
+.pull-lesson .pull-begin { width: 100%; margin-top: 16px; }
+@media (max-width: 640px) {
+  .pull-prefix { display: none; }
+  dialog.pull-lesson button { font-size: 13px; padding-inline: 5px; }
+  .pull-steps { gap: 4px; }
+  .pull-back-view { right: 6px; bottom: 6px; padding: 3px; }
+  .pull-back-view small { font-size: 10px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  dialog.pull-lesson[open] {
+    display: grid; width: min(96vw, 900px); padding: 12px;
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 1.1fr);
+    gap: 6px 12px; align-items: center;
+  }
+  .pull-lesson header { grid-column: 1 / -1; margin: 0; }
+  .pull-screen { grid-row: 2 / 7; height: min(65dvh, 290px); }
+  .pull-play, .pull-lesson .pull-begin, .pull-lesson p { margin: 0; }
+  .pull-lesson p { min-height: 0; font-size: 14px; }
+  .pull-lesson small { font-size: 12px; line-height: 1.4; }
+  dialog.pull-lesson button { font-size: 13px; padding: 5px 4px; min-height: 36px; }
+  .pull-steps { gap: 3px; }
+}
+@media (orientation: portrait) and (max-height: 720px), (orientation: landscape) and (max-height: 450px) {
+  .studio[data-exercise="lat-pulldown"] .practice-feedback {
+    padding: 5px 9px; font-size: .95rem; block-size: calc(2.9em + 44px);
+  }
+  .studio[data-exercise="lat-pulldown"] .practice-panel { gap: 5px; }
+}
+@media (orientation: portrait) and (max-height: 630px) {
+  .studio[data-exercise="lat-pulldown"] .practice-panel { block-size: 50dvh; }
+  .studio[data-exercise="lat-pulldown"] .practice-values > :nth-child(2) dd { font-size: 15px; }
+  .pull-screen { height: 32dvh; }
+  .pull-lesson header { margin-bottom: 6px; }
+  .pull-play { margin-block: 6px; }
+  .pull-lesson p, .pull-lesson .pull-begin { margin-top: 8px; }
+}
+@container (max-height: 290px) {
+  .practice-view .pull-back-view { width: 64px; }
+}

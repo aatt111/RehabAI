@@ -36,26 +36,26 @@ function validOptions(value: SideRaiseOptions): boolean {
     Number.isInteger(value.smoothingWindow) && value.smoothingWindow > 0;
 }
 
-/** Indices are [shoulder, elbow, hip]; the angle is at the shoulder. */
+/** [vertex, first endpoint, second endpoint] in pixel-corrected image space. */
 export function createAngleCalculator(minVectorPx = defaults.minVectorPx): AngleCalculator {
   if (!Number.isFinite(minVectorPx) || minVectorPx <= 0) throw new Error('minVectorPx must be positive');
   return {
-    calculate(frame: PoseFrame, [shoulderIndex, elbowIndex, hipIndex]) {
+    calculate(frame: PoseFrame, [vertexIndex, firstIndex, secondIndex]) {
       const { landmarks, imageWidth: width, imageHeight: height } = frame;
       if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
-      const shoulder = landmarks[shoulderIndex];
-      const elbow = landmarks[elbowIndex];
-      const hip = landmarks[hipIndex];
-      if (!shoulder || !elbow || !hip ||
-          [shoulder, elbow, hip].some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
-      const armX = (elbow.x - shoulder.x) * width;
-      const armY = (elbow.y - shoulder.y) * height;
-      const torsoX = (hip.x - shoulder.x) * width;
-      const torsoY = (hip.y - shoulder.y) * height;
-      const armLength = Math.hypot(armX, armY);
-      const torsoLength = Math.hypot(torsoX, torsoY);
-      if (armLength < minVectorPx || torsoLength < minVectorPx) return null;
-      const cosine = (armX * torsoX + armY * torsoY) / (armLength * torsoLength);
+      const center = landmarks[vertexIndex];
+      const a = landmarks[firstIndex];
+      const b = landmarks[secondIndex];
+      if (!center || !a || !b ||
+          [center, a, b].some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+      const ax = (a.x - center.x) * width;
+      const ay = (a.y - center.y) * height;
+      const bx = (b.x - center.x) * width;
+      const by = (b.y - center.y) * height;
+      const lengthA = Math.hypot(ax, ay);
+      const lengthB = Math.hypot(bx, by);
+      if (lengthA < minVectorPx || lengthB < minVectorPx) return null;
+      const cosine = (ax * bx + ay * by) / (lengthA * lengthB);
       return Math.acos(Math.max(-1, Math.min(1, cosine))) * 180 / Math.PI;
     },
   };

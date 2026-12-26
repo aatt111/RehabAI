@@ -4,7 +4,7 @@ import './demo.css';
 
 const RaiseDemo = lazy(() => import('./RaiseDemo'));
 
-export default function RaiseDemoButton({ onCapture }: { onCapture: () => void }) {
+export default function RaiseDemoButton({ onCapture, captureLabel }: { onCapture: () => void; captureLabel?: string }) {
   const [open, setOpen] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -26,7 +26,7 @@ export default function RaiseDemoButton({ onCapture }: { onCapture: () => void }
       查看动作示范
     </button>
     {open && createPortal(<Suspense fallback={<span role="status" className="raise-loading">正在载入示范…</span>}>
-      <RaiseDemo onExit={() => {
+      <RaiseDemo captureLabel={captureLabel} onExit={() => {
         restoreFocus.current = true;
         setOpen(false);
       }} onCapture={() => {

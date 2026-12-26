@@ -4,7 +4,7 @@ import { muscleDriver } from './muscleDynamics';
 import { shoulderSurface } from './muscleMaterial';
 import type { Matte } from './matte';
 import { anatomy } from './tissue';
-import type { PoseFrame, MotionStage } from '../../types';
+import type { AngleMetric, PoseFrame, MotionStage } from '../../types';
 import {
   project,
   observe,
@@ -121,7 +121,8 @@ function trace(c: Pen, trail: Trail, p: P | undefined, t: number, u: number) {
   }
 }
 
-export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?: HTMLVideoElement) {
+export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?: HTMLVideoElement, metric?: AngleMetric) {
+  const pulling = metric === 'elbow-flexion';
   const history = telemetry();
   const contrast = sampleContrast(source);
   const trails: Trail[] = [[], []];
@@ -137,10 +138,18 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
     stage: MotionStage,
     reps: number,
     box = canvas.parentElement,
+    measured?: (number | null)[],
   ) {
     const t = raw.timestampMs;
     const p = project(display, hidden);
-    const data = history(t, observe(p), stage, reps);
+    const reading = observe(p);
+    const plot = pulling ? measured ?? reading.elbow.map(angle => angle === null ? null : 180 - angle) : reading.shoulder;
+    if (pulling) {
+      reading.difference = plot[0] == null || plot[1] == null ? null : Math.abs(plot[0] - plot[1]);
+      // Never present a display-filter prediction as a measured elbow angle.
+      reading.elbow = plot.map(angle => angle == null ? null : 180 - angle);
+    }
+    const data = history(t, reading, stage, reps, plot);
     const bones = segments(display, hidden);
     const layers = { segments: bones.edges.length, skeleton: false, muscles: false, anatomy: false };
     const c = canvas.getContext('2d');
@@ -160,7 +169,7 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
     if (!last || t - last > 180 || t <= last || !settings.trail || direction * facing < 0)
       trails.forEach((a) => (a.length = 0));
     if (direction) facing = direction;
-    const states = drivers.map((driver, i) => driver(display, p, i, stage));
+    const states = drivers.map((driver, i) => driver(display, p, i, stage, pulling));
     last = t;
     c.save();
     c.lineJoin = c.lineCap = 'round';
@@ -209,8 +218,9 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
       if (settings.angles && s && e) {
         const radius = Math.min(u * 1.75, length(diff(s, e)) * 0.31);
         c.lineWidth = 0.1 * u;
-        if (hip && data.shoulder[i] != null) sector(c, hip, s, e, radius, color);
-        if (r && data.elbow[i] != null) sector(c, s, e, r, radius * 0.81, color);
+        if (!pulling && hip && data.shoulder[i] != null) sector(c, hip, s, e, radius, color);
+        if (r && data.elbow[i] != null && (!pulling || plot[i] != null))
+          sector(c, pulling ? add(e, diff(e, s)) : s, e, r, radius * 0.81, color);
       }
     }
     if (settings.bones && layers.segments) {
@@ -223,7 +233,7 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
           e = p[13 + i],
           other = p[12 - i],
           sign = s && other ? Math.sign(s.x - other.x) : 1 - 2 * i;
-        if (s && data.shoulder[i] != null)
+        if (!pulling && s && data.shoulder[i] != null)
           numbers(
             c,
             { x: s.x, y: s.y - Math.max(font * 2.82, (other ? length(diff(s, other)) : 0) * 0.31 + font) },
@@ -232,11 +242,12 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
             font,
             mirror,
           );
-        if (s && e && data.elbow[i] != null) {
+        const elbowLabel = pulling ? plot[i] : data.elbow[i];
+        if (s && e && p[15 + i] && elbowLabel != null) {
           const dir = unit(diff(e, s)),
             n = normal(dir);
           const where = add(e, n, sign * font * 2.72);
-          numbers(c, where, Math.round(data.elbow[i]!) + '°', sides[i], font, mirror);
+          numbers(c, where, Math.round(elbowLabel) + '°', sides[i], font, mirror);
         }
       }
     c.restore();

@@ -1,6 +1,6 @@
 import type { BilateralResult } from '../motion';
 import type { Framing } from '../pose/framing';
-import type { Tracking } from '../session/raiseTracking';
+import type { Tracking } from '../session/tracking';
 import type { MotionStage } from '../types';
 
 // UX timing parameters, in milliseconds. They do not participate in tracking or counting.
@@ -67,8 +67,9 @@ export type CoachPrompt = {
   scope?: MotionStage;
 };
 
-export function lifecyclePrompt(mode: Mode, notice?: CoachNotice): CoachPrompt {
-  if (notice) return { id: notice, text: notices[notice], priority: 0 };
+type Messages = Partial<Record<Mode | CoachNotice, string>>;
+export function lifecyclePrompt(mode: Mode, notice?: CoachNotice, copy: Messages = {}): CoachPrompt {
+  if (notice) return { id: notice, text: copy[notice] ?? notices[notice], priority: 0 };
   const messages: Record<Mode, string> = {
     idle: '面对镜头站好，给双臂留出展开的空间。',
     opening: '正在准备摄像头。如有权限提示，请选择允许。',
@@ -78,10 +79,11 @@ export function lifecyclePrompt(mode: Mode, notice?: CoachNotice): CoachPrompt {
     sample: '跟着示范观察双臂怎样抬起和放下。',
     'sample-loading': '正在准备动作示范。',
   };
-  return { id: mode, text: messages[mode], priority: 2 };
+  return { id: mode, text: copy[mode] ?? messages[mode], priority: 2 };
 }
 
-interface CoachFrame {
+export interface CoachFrame {
+  hint?: string;
   now: number;
   state: Tracking;
   guide?: Framing;
@@ -133,7 +135,14 @@ function exercisePrompt({ motion, guide, angleCue, guidanceRemaining }: CoachFra
   return { id: stage, text: stageInstructions[stage], priority: stage === 'ready' ? 5 : 2, scope: stage };
 }
 
-export function createLiveCoach(initialCount = 0, target?: number) {
+export interface CoachStrategy {
+  tracking: typeof trackingPrompt;
+  exercise: typeof exercisePrompt;
+  messages: Messages;
+}
+export const raiseCoach: CoachStrategy = { tracking: trackingPrompt, exercise: exercisePrompt, messages: {} };
+
+export function createLiveCoach(initialCount = 0, target?: number, strategy = raiseCoach) {
   let shown: { prompt: CoachPrompt; since: number } | undefined;
   let pending: { id: string; since: number } | undefined;
   const warningEnded = new Map<string, number>();
@@ -160,8 +169,8 @@ export function createLiveCoach(initialCount = 0, target?: number) {
     },
     update(frame: CoachFrame) {
       const { now, count } = frame;
-      const base = exercisePrompt(frame);
-      const issue = trackingPrompt(frame);
+      const base = strategy.exercise(frame);
+      const issue = strategy.tracking(frame);
       const reached = target !== undefined && previousCount < target && count >= target;
       if (reached || (count > previousCount && count % coachingTiming.progressEvery === 0 && (!target || count < target))) {
         const text = reached ? `完成了 ${target} 次，达到本次目标。`
@@ -182,7 +191,7 @@ export function createLiveCoach(initialCount = 0, target?: number) {
         }
         // Do not introduce a fresh action cue based on unconfirmed tracking.
         if (shown && (!shown.prompt.scope || shown.prompt.scope === base.scope)) return shown.prompt;
-        return show(lifecyclePrompt('running'), now);
+        return show(lifecyclePrompt('running', undefined, strategy.messages), now);
       }
 
       pending = undefined;

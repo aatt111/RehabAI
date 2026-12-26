@@ -4,6 +4,7 @@ import Skeleton from './Skeleton';
 import { duration, fps, frameAt, shotAt } from './timeline';
 
 interface Props {
+  captureLabel?: string;
   onExit: () => void;
   onCapture: () => void;
 }
@@ -18,7 +19,7 @@ function play(video: HTMLVideoElement) {
   void video.play().catch(() => {});
 }
 
-export default function RaiseDemo({ onExit, onCapture }: Props) {
+export default function RaiseDemo({ onExit, onCapture, captureLabel = '开始动作捕捉' }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [frame, setFrame] = useState(0);
@@ -132,7 +133,7 @@ export default function RaiseDemo({ onExit, onCapture }: Props) {
     {ended || failed ? <div key="finish" className="raise-finish">
       <button onClick={replay}>{failed ? '重试' : '重播'}</button>
       <button onClick={onExit}>退出</button>
-      <button className="raise-capture" onClick={onCapture}>开始动作捕捉</button>
+      <button className="raise-capture" onClick={onCapture}>{captureLabel}</button>
     </div> : <div key="playback" className="raise-playback">
       <button className="raise-play" aria-label={playing ? '暂停示范' : '播放示范'} onClick={() => {
         const player = video.current!;

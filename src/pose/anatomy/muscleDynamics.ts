@@ -12,6 +12,10 @@ export const profiles = {
     arm: 0.9,
     torso: 0.52,
   },
+  下拉重点: {
+    softness: 0.70, bulge: 0.88, fibers: 0.75, color: 0.86,
+    relief: 0.84, shoulder: 0.48, arm: 1, torso: 0.38,
+  },
   自然融合: {
     softness: 0.79,
     bulge: 0.58,
@@ -58,7 +62,7 @@ export function muscleDriver() {
     velocity = 0,
     tension = 0,
     confidence = 0;
-  return (frame: PoseFrame, p: Joints, i: number, stage: MotionStage) => {
+  return (frame: PoseFrame, p: Joints, i: number, stage: MotionStage, pulling = false) => {
     const t = frame.timestampMs,
       dt = t - last;
     const [l, r, h, k] = [p[11], p[12], p[23], p[24]];
@@ -76,7 +80,8 @@ export function muscleDriver() {
               y: (l.y + r.y) / 2 + (l.x - r.x),
             }
         : null;
-    const a =
+    const elbow = pulling ? jointAngle(shoulder, p[13 + i], p[15 + i]) : null;
+    const a = pulling ? (elbow === null ? null : 180 - elbow) :
       trunk && l && r && shoulder
         ? jointAngle(p[13 + i], shoulder, {
             x: shoulder.x + trunk.x - (l.x + r.x) / 2,
@@ -87,7 +92,7 @@ export function muscleDriver() {
       last = -Infinity;
       return { tension: 0, confidence: 0 };
     }
-    const quality = Math.min(...[11, 12, 13 + i].map((id) => frame.landmarks[id]?.visibility ?? 0));
+    const quality = Math.min(...(pulling ? [11, 12, 13 + i, 15 + i] : [11, 12, 13 + i]).map((id) => frame.landmarks[id]?.visibility ?? 0));
     const reliable = smooth((quality - 0.46) / 0.38) * (h && k ? 1 : 0.79);
     const reset = dt > 210 || dt <= 0;
     velocity = reset ? 0 : approach(velocity, clamp(((a - angle) * 1000) / dt, -150, 150), dt, 85);

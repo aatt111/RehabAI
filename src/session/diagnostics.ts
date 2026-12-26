@@ -2,7 +2,7 @@ import { indices, type Settings } from '../pose/anatomy/geometry';
 import { visible } from '../pose/framing';
 import type { createOverlay } from '../pose/anatomy/overlay';
 import type { MotionStage, PoseFrame } from '../types';
-import type { PracticeSample } from './raiseTracking';
+import type { PracticeSample } from './tracking';
 
 interface Drawing {
   layers: ReturnType<ReturnType<typeof createOverlay>['draw']>['layers'];
@@ -23,7 +23,7 @@ function empty(reason: string) {
 }
 
 // In memory only. No pixels or joint coordinates are retained.
-export function createDiagnostics() {
+export function createDiagnostics(labels?: Record<MotionStage, string>, calibrationLabel = '站位校准') {
   const points = Array.from({ length: 33 }, () => ({ missing: 0, out: 0, invalid: 0 }));
   const latencies: number[] = [];
   const reasons = new Map<string, number>();
@@ -79,10 +79,10 @@ export function createDiagnostics() {
           ? '已绘制'
           : '区域不可用';
     const counting = !s.calibrated
-      ? '站位校准'
+      ? calibrationLabel
       : s.state === 'LOST' || !s.motion.valid
         ? '暂停 · ' + s.state
-        : '可用 · ' + s.motion.stage;
+        : '可用 · ' + (labels?.[s.motion.stage] ?? s.motion.stage);
     current = {
       valid,
       person,

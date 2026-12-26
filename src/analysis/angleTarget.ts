@@ -5,10 +5,10 @@ function validDegrees(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 180;
 }
 
-export function resolveAngleTarget(configuredDegrees?: number): AngleTarget {
+export function resolveAngleTarget(configuredDegrees?: number, countingDegrees = raiseCountEntryDeg): AngleTarget {
   return validDegrees(configuredDegrees)
     ? { degrees: configuredDegrees, source: 'guidance' }
-    : { degrees: raiseCountEntryDeg, source: 'counting' };
+    : { degrees: countingDegrees, source: 'counting' };
 }
 
 export function isAngleTarget(value: unknown): value is AngleTarget {
