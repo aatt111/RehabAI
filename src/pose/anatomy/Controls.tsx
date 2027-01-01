@@ -35,7 +35,7 @@ const fields = {
   relief: '立体光影',
 } as const;
 const keys = Object.keys(fields) as Array<keyof typeof fields>;
-export function Layers({ settings, set }: { settings: Settings; set: (s: Settings) => void }) {
+export function Layers({ settings, set, pulling = false }: { pulling?: boolean; settings: Settings; set: (s: Settings) => void }) {
   const { style } = settings;
   const dialog = useRef<HTMLDialogElement>(null);
   return (
@@ -79,7 +79,7 @@ export function Layers({ settings, set }: { settings: Settings; set: (s: Setting
         </form>
         <h3 className="profile-title">肌肉预设</h3>{' '}
         <div className="muscle-styles" aria-label="肌肉预设">
-          {Object.entries(profiles).map(([name, values]) => (
+          {Object.entries(profiles).filter(([name]) => name !== (pulling ? '侧平举重点' : '下拉重点')).map(([name, values]) => (
             <button
               key={name}
               aria-pressed={style.dynamic && keys.every((key) => style[key] === values[key])}
@@ -183,7 +183,7 @@ export function Layers({ settings, set }: { settings: Settings; set: (s: Setting
               set({
                 ...settings,
                 muscles: true,
-                style: defaultStyle,
+                style: pulling ? { ...profiles.下拉重点, dynamic: true } : defaultStyle,
                 regions: defaultRegions,
                 adapt: true,
                 opacity: preset(2).opacity,
@@ -201,7 +201,7 @@ export function Layers({ settings, set }: { settings: Settings; set: (s: Setting
 
 type CountingZones = { target: number; descent: number; ready: number };
 
-function Plot({ visual, countingZones }: { visual?: LiveMetrics; countingZones?: CountingZones }) {
+function Plot({ visual, countingZones, pulling }: { pulling: boolean; visual?: LiveMetrics; countingZones?: CountingZones }) {
   const samples = visual?.series ?? [],
     now = samples.at(-1)?.t ?? 0;
   const max = samples.some((s) => s.v.some((a) => a !== null && a > 120)) ? 180 : 120;
@@ -209,14 +209,16 @@ function Plot({ visual, countingZones }: { visual?: LiveMetrics; countingZones?:
   return (
     <section className="motion-plot">
       <header>
-        <b>肩角趋势</b>
+        <b>{pulling ? '屈肘趋势' : '肩角趋势'}</b>
         <small>最近 8 秒</small>
-        <span>左肩</span>
-        <span>右肩</span>
+        <span>{pulling ? '左肘' : '左肩'}</span>
+        <span>{pulling ? '右肘' : '右肩'}</span>
       </header>
-      <svg viewBox="0 0 330 104" role="img" aria-label="左右肩投影角度变化">
+      <svg viewBox="0 0 330 104" role="img" aria-label={pulling ? '左右肘屈角变化' : '左右肩投影角度变化'}>
         {countingZones && <>
-          <desc>{`计次目标区从 ${countingZones.target} 度开始，降到 ${countingZones.descent} 度进入放下阶段，双臂回到 ${countingZones.ready} 度以内完成计次。`}</desc>
+          <desc>{pulling
+            ? `肘屈角至少 ${countingZones.target} 度且双腕和双肘下移到位后进入下拉区。双腕回升并且肘屈角减小，或降至 ${countingZones.descent} 度，进入还原。双臂回到 ${countingZones.ready} 度以内并回到上方起点计次。`
+            : `计次目标区从 ${countingZones.target} 度开始，降到 ${countingZones.descent} 度进入放下阶段，双臂回到 ${countingZones.ready} 度以内完成计次。`}</desc>
           <rect className="motion-count-zone" x="34" y={y(max)} width="294" height={y(countingZones.target) - y(max)} />
           <rect className="motion-ready-zone" x="34" y={y(countingZones.ready)} width="294" height={y(0) - y(countingZones.ready)} />
         </>}
@@ -263,7 +265,7 @@ function Plot({ visual, countingZones }: { visual?: LiveMetrics; countingZones?:
       </svg>
       {countingZones && <ul className="motion-zone-key" aria-label="计次角度参考">
         <li className="motion-target-key">计次目标 ≥ {countingZones.target}°</li>
-        <li className="motion-descent-key">进入放下 ≤ {countingZones.descent}°</li>
+        <li className="motion-descent-key">{pulling ? '还原参考' : '进入放下'} ≤ {countingZones.descent}°</li>
         <li className="motion-ready-key">回到起点 ≤ {Number(countingZones.ready.toFixed(1))}°</li>
       </ul>}
     </section>
@@ -276,7 +278,9 @@ export function Analysis({
   graph,
   mirror,
   countingZones,
+  pulling = false,
 }: {
+  pulling?: boolean;
   visual?: LiveMetrics;
   graph: boolean;
   mirror: boolean;
@@ -285,7 +289,7 @@ export function Analysis({
   const signed = (a?: number | null) => degrees(a == null ? a : a * (mirror ? -1 : 1));
   return (
     <div className="motion-analysis">
-      {graph && <Plot visual={visual} countingZones={countingZones} />}
+      {graph && <Plot pulling={pulling} visual={visual} countingZones={countingZones} />}
       <details
         open={
           typeof window.matchMedia === 'function' &&
@@ -295,13 +299,13 @@ export function Analysis({
         <summary>投影角度与节奏</summary>
         <dl>
           {[
-            ['左肘', degrees(visual?.elbow[0])],
-            ['右肘', degrees(visual?.elbow[1])],
-            ['肩角差', degrees(visual?.difference)],
+            [pulling ? '左肘内角' : '左肘', degrees(visual?.elbow[0])],
+            [pulling ? '右肘内角' : '右肘', degrees(visual?.elbow[1])],
+            [pulling ? '屈肘角差' : '肩角差', degrees(visual?.difference)],
             ['肩线倾斜', signed(visual?.tilt)],
             ['躯干倾斜', signed(visual?.lean)],
-            ['上抬', seconds(visual?.rise)],
-            ['下放', seconds(visual?.lower)],
+            [pulling ? '下拉' : '上抬', seconds(visual?.rise)],
+            [pulling ? '还原' : '下放', seconds(visual?.lower)],
             ['上次周期', seconds(visual?.cycle)],
           ].map(([key, v]) => (
             <div key={key}>
@@ -310,6 +314,7 @@ export function Analysis({
             </div>
           ))}
         </dl>
+        {pulling && <small>肘屈角 = 180° − 肘内角。计次还需双腕下降和双肘下移。双腕回升且肘屈角减小时，可能提前识别还原阶段。</small>}
         <small>二维投影 · 正值表示肩线向右下倾或髋中心偏右。阶段用时包含暂存等待。</small>
       </details>
     </div>

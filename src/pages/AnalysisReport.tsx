@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { AngleSample, QualitySpan, SessionAnalysis } from '../analysis/types';
 import { sessionFeedback } from '../analysis/feedback';
+import { pullFeedback, pullSummary } from '../analysis/pullFeedback';
 import './analysis-report.css';
 
 const labels = { reliable: '可靠', limited: '有限可信', invalid: '无效', gap: '无采样' };
@@ -22,6 +23,7 @@ function valueAt(samples: AngleSample[], time: number) {
 }
 
 function Timeline({ data, duration }: { data: SessionAnalysis; duration: number }) {
+  const pulling = data.metric === 'elbow-flexion';
   const [selection, setSelection] = useState('all');
   const [cursor, setCursor] = useState<number | null>(null);
   const [width, setWidth] = useState(720);
@@ -87,7 +89,7 @@ function Timeline({ data, duration }: { data: SessionAnalysis; duration: number 
       width={x(Math.min(end, span.endMs)) - x(Math.max(start, span.startMs))} height={area.h} />;
   }
   return <section className="report-section analytics-section">
-    <div className="analytics-heading"><div><h2>双臂角度时序</h2><p className="muted">按实际会话时间绘制。断线表示该处没有可用角度。</p></div>
+    <div className="analytics-heading"><div><h2>{pulling ? '双侧肘屈角时序' : '双臂角度时序'}</h2><p className="muted">按实际会话时间绘制。断线表示该处没有可用角度。</p></div>
       <label>时间范围 <select value={selection} onChange={event => { setSelection(event.target.value); setCursor(null); }}>
         <option value="all">整段练习</option>
         {data.repetitions.map((rep, index) => <option key={index} value={index}>{rep.completed ? `第 ${rep.number} 次` : `未完成 · ${sec(rep.startMs)}`}</option>)}
@@ -100,7 +102,7 @@ function Timeline({ data, duration }: { data: SessionAnalysis; duration: number 
           {label} <strong>{number(angle, '°')}</strong>
         </span>)}
       </div>
-      <svg ref={chart} viewBox={`0 0 ${width} 265`} preserveAspectRatio="none" className="analytics-timeline" role="img" aria-label="左右臂抬升角度随时间变化"
+      <svg ref={chart} viewBox={`0 0 ${width} 265`} preserveAspectRatio="none" className="analytics-timeline" role="img" aria-label={pulling ? '左右肘屈角随时间变化' : '左右臂抬升角度随时间变化'}
         onPointerMove={pointer} onPointerDown={pointer}>
         {ticks.map(angle => <g key={angle}><line className="grid-line" x1={area.x} x2={area.x + area.w} y1={y(angle)} y2={y(angle)} />
           <text x={area.x - 8} y={y(angle) + 5} textAnchor="end">{angle}°</text></g>)}
@@ -119,12 +121,13 @@ function Timeline({ data, duration }: { data: SessionAnalysis; duration: number 
       </label>
       <output className="analytics-readout">{sec(time)} · 左臂 {number(selectedSample?.angles[0] ?? null, '°')} · 右臂 {number(selectedSample?.angles[1] ?? null, '°')}
         {' · '}差 {number(selectedSample?.angleDifference ?? null, '°')}{quality ? ` · ${labels[quality.quality]}` : ''}</output>
-      <p className="muted">竖虚线为计次结束。整体画面受限时，仍可能有通过肩、肘、髋检查的有效角度。</p>
+      <p className="muted">竖虚线为计次结束。{pulling ? '肘屈角从伸直的 0° 算起。计次还需结合腕部位移和肘部位置。' : '整体画面受限时，仍可能有通过肩、肘、髋检查的有效角度。'}</p>
     </> : <p className="muted">当前时间范围没有可绘制的有效角度。</p>}
   </section>;
 }
 
 function Comparisons({ data }: { data: SessionAnalysis }) {
+  const pulling = data.metric === 'elbow-flexion';
   const completed = data.repetitions.filter(rep => rep.completed);
   if (!completed.length) return <section className="report-section"><h2>单次动作分析</h2><p className="muted">没有完成动作，暂无法对比幅度和节奏。</p></section>;
   const amplitudeMax = Math.max(1, ...completed.flatMap(rep => rep.evaluable ? rep.amplitudes.map(value => value ?? 0) : []));
@@ -136,7 +139,7 @@ function Comparisons({ data }: { data: SessionAnalysis }) {
           <div className="analytics-bar-track"><span className={side ? 'right' : 'left'} style={{ width: `${(value ?? 0) / amplitudeMax * 100}%` }} /></div>
           <span>{number(value, '°')}</span></div>)}</div> : <small>不可评价 · {rep.reasons.join('、')}</small>}</li>)}</ol>
     </div>
-    <div><h2>逐次动作节奏</h2><div className="analytics-legend"><span className="left">抬起</span><span className="top">目标角度区</span><span className="right">放下</span></div>
+    <div><h2>逐次动作节奏</h2><div className="analytics-legend"><span className="left">{pulling ? '下拉' : '抬起'}</span><span className="top">目标角度区</span><span className="right">{pulling ? '还原' : '放下'}</span></div>
       <ol className="analytics-bars">{completed.map(rep => {
         const values = [rep.raisingMs, rep.topMs, rep.returningMs];
         const parts = ['left', 'top', 'right'];
@@ -152,7 +155,9 @@ function Comparisons({ data }: { data: SessionAnalysis }) {
 
 export function AnalysisReport({ data, duration, count }: { data: SessionAnalysis; duration: number; count: number }) {
   const s = data.statistics;
-  const { recap, nextPractice } = sessionFeedback(data, count);
+  const pulling = data.metric === 'elbow-flexion';
+  const pull = pulling ? pullSummary(data) : undefined;
+  const { recap, nextPractice } = pulling ? pullFeedback(data, count) : sessionFeedback(data, count);
   const total = data.frames.reliable + data.frames.limited + data.frames.invalid;
   const percent = (value: number) => total ? number(value / total * 100, '%') : '—';
   const amplitude = s.averageAmplitude[0] === null || s.averageAmplitude[1] === null ? null : (s.averageAmplitude[0] + s.averageAmplitude[1]) / 2;
@@ -170,6 +175,14 @@ export function AnalysisReport({ data, duration, count }: { data: SessionAnalysi
         <p>{nextPractice}</p>
       </div>
     </section>
+    {pull && <section className="report-section analytics-section"><h2>高位下拉 · 双侧同步</h2>
+      <dl className="analytics-detail">
+        <div><dt>平均到达时间差</dt><dd>{number(pull.lag, ' ms')}</dd></div>
+        <div><dt>双腕平均下移 · 左 / 右</dt><dd>{pull.travel.map(v => number(v, ' 倍')).join(' / ')}</dd></div>
+        <div><dt>未完成周期</dt><dd>{s.incomplete} 次</dd></div>
+      </dl>
+      <p className="muted">下移量按画面中的肩宽折算。到达时间差取双臂分别进入下拉区的时刻差，仅统计可评价的完整周期。</p>
+    </section>}
     <Timeline data={data} duration={duration} />
     <Comparisons data={data} />
     <section className="report-section analytics-section"><h2>幅度、节奏与左右差异</h2>
@@ -179,7 +192,7 @@ export function AnalysisReport({ data, duration, count }: { data: SessionAnalysi
         <div><dt>双臂平均幅度最小 / 最大</dt><dd>{pairs([s.minAmplitude, s.maxAmplitude])}</dd></div>
         <div><dt>幅度标准差</dt><dd>{number(s.amplitudeStdDev, '°')}</dd></div>
         <div><dt>后半段幅度变化</dt><dd>{number(s.amplitudeChange, '°')}</dd></div>
-        <div><dt>平均抬起 / 目标角度区 / 放下</dt><dd>{[s.averageRaisingMs, s.averageTopMs, s.averageReturningMs].map(sec).join(' / ')}</dd></div>
+        <div><dt>{pulling ? '平均下拉 / 目标区 / 还原' : '平均抬起 / 目标角度区 / 放下'}</dt><dd>{[s.averageRaisingMs, s.averageTopMs, s.averageReturningMs].map(sec).join(' / ')}</dd></div>
         <div><dt>后半段单次时长变化</dt><dd>{sec(s.durationChangeMs)}</dd></div>
         <div><dt>单次时长变异系数</dt><dd>{number(s.durationCv, '%')}</dd></div>
         <div><dt>平均峰值差 / 幅度差</dt><dd>{pairs([s.meanPeakDifference, s.meanAmplitudeDifference])}</dd></div>
@@ -187,11 +200,13 @@ export function AnalysisReport({ data, duration, count }: { data: SessionAnalysi
         <div><dt>后半段左右幅度差变化</dt><dd>{number(s.asymmetryChange, '°')}</dd></div>
       </dl>
       {data.repetitions.length > 0 && <details><summary>查看每次动作的详细数据</summary><div className="analytics-table-scroll">
-        <table><thead><tr>{['动作', '起止', '起始 左 / 右', '峰值 左 / 右', '幅度 左 / 右', '峰值差 / 同时刻平均差', '抬起 / 放下 °/s（左 / 右）', '可靠时段 / 角度覆盖', '评价'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+        <table><thead><tr>{['动作', '起止', '起始 左 / 右', '峰值 左 / 右', '幅度 左 / 右', '峰值差 / 同时刻平均差', pulling ? '下拉 / 还原 °/s（左 / 右）' : '抬起 / 放下 °/s（左 / 右）', ...(pulling ? ['腕部下移（肩宽倍数）', '到达时间差'] : []), '可靠时段 / 角度覆盖', '评价'].map(label => <th key={label}>{label}</th>)}</tr></thead>
           <tbody>{data.repetitions.map((rep, index) => <tr key={index}><th>{rep.completed ? rep.number : '未完成'}</th>
             <td>{sec(rep.startMs)} – {sec(rep.endMs)}</td><td>{pairs(rep.startAngles)}</td><td>{pairs(rep.peaks)}</td><td>{rep.evaluable ? pairs(rep.amplitudes) : '—'}</td>
             <td>{rep.evaluable ? pairs([rep.peakDifference, rep.meanAngleDifference]) : '—'}</td>
             <td>{rep.evaluable ? [...rep.raisingSpeed, ...rep.returningSpeed].map(v => number(v)).join(' / ') : '—'}</td>
+            {pulling && <><td>{rep.evaluable && rep.wristDrop ? rep.wristDrop.map(v => number(v)).join(' / ') : '—'}</td>
+              <td>{rep.evaluable ? number(rep.targetLagMs ?? null, ' ms') : '—'}</td></>}
             <td>{number(rep.reliableRatio === null ? null : rep.reliableRatio * 100, '%')} / {number(rep.angleCoverage * 100, '%')}</td>
             <td>{rep.evaluable ? (rep.hasUnavailableIntervals ? '可评价 · 存在缺口' : '可评价') : rep.reasons.join('、')}</td></tr>)}</tbody>
         </table></div></details>}

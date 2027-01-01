@@ -87,10 +87,10 @@ export function telemetry() {
     cycle: number | null = null,
     prev: MotionStage = 'unknown',
     reps = 0;
-  return (t: number, angles: Reading, stage: MotionStage, repCount: number) => {
+  return (t: number, angles: Reading, stage: MotionStage, repCount: number, plot = angles.shoulder) => {
     if (series.length && (t <= series.at(-1)!.t || t - series.at(-1)!.t > 500)) series.length = 0;
-    if (!series.length || t - series.at(-1)!.t >= 49 || angles.shoulder.some((a) => a === null)) {
-      series.push({ t, v: angles.shoulder });
+    if (!series.length || t - series.at(-1)!.t >= 49 || plot.some((a) => a === null)) {
+      series.push({ t, v: plot });
       while (series.length > 240 || t - series[0].t > 8000) series.shift();
     }
     if (stage !== prev) {

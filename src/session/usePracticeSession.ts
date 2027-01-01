@@ -1,6 +1,7 @@
 import { startFrameLoop } from '../pose/frameLoop';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { createPracticeTracker, type PracticeSample } from './raiseTracking';
+import type { PracticeSample } from './tracking';
+import { profileFor } from '../config/profiles';
 import { createDiagnostics } from './diagnostics';
 import { framing } from '../pose/framing';
 import { createDisplayFilter } from '../pose/display';
@@ -29,7 +30,7 @@ interface Reading extends PracticeSample {
   hasSegments: boolean;
 }
 
-function newTotals(angleTarget: AngleTarget) {
+function newTotals(angleTarget: AngleTarget, exercise: ExerciseConfig) {
   return {
     angleTarget,
     startedAt: '',
@@ -39,7 +40,7 @@ function newTotals(angleTarget: AngleTarget) {
     reliable: 0,
     interrupted: 0,
     hasMotionData: false,
-    recorder: createSessionRecorder(),
+    recorder: createSessionRecorder(exercise.metric, exercise.metric === 'elbow-flexion' ? profileFor(exercise).zones.ready : undefined),
   };
 }
 
@@ -63,10 +64,13 @@ export function usePracticeSession(
   const [camera, setCamera] = useState<CameraOptions>({ lens: 'user', preset: 'hd' });
   const [trial, setTrial] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [metrics, setMetrics] = useState(createDiagnostics);
+  const profile = profileFor(exercise);
+  const pulling = exercise.metric === 'elbow-flexion';
+  const makeDiagnostics = () => createDiagnostics(profile.labels, pulling ? '上方起点校准' : undefined);
+  const [metrics, setMetrics] = useState(makeDiagnostics);
   const trialControl = useRef<(() => void) | undefined>(undefined);
-  const [angleTarget] = useState(() => resolveAngleTarget(exercise.guidanceTargetDeg));
-  const totals = useRef(newTotals(angleTarget));
+  const [angleTarget] = useState(() => resolveAngleTarget(exercise.guidanceTargetDeg, profile.zones.target));
+  const totals = useRef(newTotals(angleTarget, exercise));
   const release = useRef<(() => void) | null>(null);
   const saving = useRef(false);
   const [mode, setMode] = useState<Mode>('idle');
@@ -136,22 +140,22 @@ export function usePracticeSession(
     setLiveCoach(undefined);
     const stats = totals.current;
     let previousCount = stats.count;
-    const coach = createLiveCoach(previousCount, targetCount);
+    const coach = createLiveCoach(previousCount, targetCount, profile.coach);
     let averageCost = 0;
     let maskLimit = 384;
     const matte = silhouette();
-    let overlay = createOverlay(canvas, matte, video);
+    let overlay = createOverlay(canvas, matte, video, exercise.metric);
     const detector = createPoseDetector(model);
     detector.useSegmentation?.((t, mask) => {
       if (view.current.settings.muscles || view.current.settings.deep) matte.update(t, mask, maskLimit);
     });
     const listeners = new AbortController();
 
-    let tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
-    let liveAngles = createLiveAngleFeedback(stats.angleTarget);
+    let tracker = profile.tracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+    let liveAngles = createLiveAngleFeedback(stats.angleTarget, !pulling);
     trialControl.current = tracker.skipTrial;
     let display = createDisplayFilter();
-    const diagnostics = createDiagnostics();
+    const diagnostics = makeDiagnostics();
     setMetrics(diagnostics);
     let lastRender = -Infinity;
     let lastKey = '';
@@ -233,11 +237,11 @@ export function usePracticeSession(
           // Never connect a partial repetition or a trail across detector lifetimes.
           endSegment();
           previousCount = stats.count;
-          tracker = createPracticeTracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
+          tracker = profile.tracker(exercise.requiredLandmarkIndices, trial && !stats.startedAt);
           trialControl.current = tracker.skipTrial;
-          liveAngles = createLiveAngleFeedback(stats.angleTarget);
+          liveAngles = createLiveAngleFeedback(stats.angleTarget, !pulling);
           display = createDisplayFilter();
-          overlay = createOverlay(canvas, matte, video);
+          overlay = createOverlay(canvas, matte, video, exercise.metric);
           lastRender = -Infinity;
         },
         failed(reason) {
@@ -275,6 +279,8 @@ export function usePracticeSession(
             mirror,
             motion.stage,
             motion.repCount,
+            canvas.parentElement,
+            pulling ? [motion.leftAngleDeg, motion.rightAngleDeg] : undefined,
           );
           const hasMask = matte.current(now);
           const hasSegments = visual.layers.segments > 0;
@@ -300,9 +306,9 @@ export function usePracticeSession(
                 }
               : undefined,
           );
-          const position = sample.state === 'LOST' && !motion.outOfSync ? framing(frame) : undefined;
+          const position = !pulling && sample.state === 'LOST' && !motion.outOfSync ? framing(frame) : undefined;
           const prompt = coach.update({
-            now, state: sample.state, guide: sample.guide, position, present: frame.landmarks.length > 0,
+            now, state: sample.state, hint: sample.hint, guide: sample.guide, position, present: frame.landmarks.length > 0,
             motion, wrist: sample.suppressWrist, angleCue: angleFeedback?.instruction, count: stats.count,
             guidanceRemaining: stats.angleTarget.source === 'guidance' && angleFeedback?.remaining?.some(value => value > 0),
           });
@@ -323,7 +329,7 @@ export function usePracticeSession(
             lastKey = key;
             setCount(stats.count);
             setLiveCoach(prompt);
-            const observations = (['left', 'right'] as const).flatMap((side, i) =>
+            const observations = pulling ? [] : (['left', 'right'] as const).flatMap((side, i) =>
               sample.suppressWrist[i] || !motion.valid
                 ? []
                 : (observeArm(frame, sample.armQuality[i], side) ?? []).map(
@@ -360,7 +366,7 @@ export function usePracticeSession(
     setNotice(undefined);
     const stats = totals.current;
     if (!stats.hasMotionData) {
-      totals.current = newTotals(angleTarget);
+      totals.current = newTotals(angleTarget, exercise);
       setSeconds(0);
       setMode('idle');
       setNotice('noData');
@@ -370,6 +376,7 @@ export function usePracticeSession(
     saving.current = true;
     setMode('saving');
     try {
+      const analysis = stats.recorder.report();
       const summary: SessionSummary = {
         id: crypto.randomUUID(),
         exerciseId: exercise.id,
@@ -377,10 +384,10 @@ export function usePracticeSession(
         endedAt: new Date().toISOString(),
         durationMs: Math.round(stats.durationMs),
         validRepCount: stats.count,
-        unevaluableRepCount: stats.interrupted,
+        unevaluableRepCount: pulling ? analysis.statistics.incomplete : stats.interrupted,
         reliableFrameRatio: stats.reliable / stats.frames,
         source: 'live',
-        analysis: { ...stats.recorder.report(), angleTarget: stats.angleTarget },
+        analysis: { ...analysis, angleTarget: stats.angleTarget },
       };
       await createSessionRepository().save(summary);
       return summary.id;
@@ -394,6 +401,7 @@ export function usePracticeSession(
 
   return {
     angleTarget,
+    pulling,
     skipTrial: () => trialControl.current?.(),
     camera,
     setCamera,

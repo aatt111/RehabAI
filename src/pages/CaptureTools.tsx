@@ -41,7 +41,7 @@ const names = [
 ];
 const stage = { ready: '起点', raising: '上抬', holding: '目标区', returning: '回落', unknown: '等待' };
 
-export function CaptureSettings({ camera, setCamera, trial, setTrial, devices }: Session) {
+export function CaptureSettings({ camera, setCamera, trial, setTrial, devices, pulling }: Session) {
   const dialog = useRef<HTMLDialogElement>(null);
   return (
     <>
@@ -51,7 +51,7 @@ export function CaptureSettings({ camera, setCamera, trial, setTrial, devices }:
           <circle cx="10" cy="7" r="2" />
           <circle cx="16" cy="17" r="2" />
         </svg>
-        取景设置{trial ? ' · 含试抬' : ''}
+        取景设置{trial ? (pulling ? ' · 含试拉' : ' · 含试抬') : ''}
       </button>
       <dialog ref={dialog} className="practice-details capture-config" aria-label="取景设置">
         <h2>取景设置</h2>
@@ -81,11 +81,11 @@ export function CaptureSettings({ camera, setCamera, trial, setTrial, devices }:
           </select>
         </label>
         <p>
-          横放手机，给两侧手臂留出空间。实际镜头和画幅由设备决定。首次授权后，可在准备页选择浏览器列出的镜头。
+          {pulling ? '正面取景，确认头顶上方的手腕和两侧肘部入画。' : '横放手机，给两侧手臂留出空间。'}实际镜头和画幅由设备决定。首次授权后，可在准备页选择浏览器列出的镜头。
         </p>
         <label>
           <input type="checkbox" checked={trial} onChange={(e) => setTrial(e.target.checked)} />{' '}
-          先试抬一次，不计次数
+          {pulling ? '先试拉一次，不计次数' : '先试抬一次，不计次数'}
         </label>
         <form method="dialog">
           <button>完成</button>
@@ -95,7 +95,7 @@ export function CaptureSettings({ camera, setCamera, trial, setTrial, devices }:
   );
 }
 
-function Report({ metrics }: Pick<Session, 'metrics'>) {
+function Report({ metrics, pulling }: Pick<Session, 'metrics' | 'pulling'>) {
   const [s, refresh] = useState(metrics.snapshot);
   useEffect(() => {
     const id = window.setInterval(() => refresh(metrics.snapshot()), 500);
@@ -209,7 +209,7 @@ function Report({ metrics }: Pick<Session, 'metrics'>) {
         <summary>动作阶段用时</summary>
         {s.phases.map((p, i) => (
           <p key={i}>
-            第 {p.rep} 次 · {stage[p.stage]} · {(p.ms / 1000).toFixed(2)} 秒
+            第 {p.rep} 次 · {pulling && p.stage === 'raising' ? '下拉' : pulling && p.stage === 'returning' ? '还原' : stage[p.stage]} · {(p.ms / 1000).toFixed(2)} 秒
           </p>
         ))}
       </details>
@@ -242,7 +242,7 @@ function Report({ metrics }: Pick<Session, 'metrics'>) {
   );
 }
 
-export function CaptureDiagnostics({ metrics }: Pick<Session, 'metrics'>) {
+export function CaptureDiagnostics({ metrics, pulling }: Pick<Session, 'metrics' | 'pulling'>) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   return (
@@ -266,7 +266,7 @@ export function CaptureDiagnostics({ metrics }: Pick<Session, 'metrics'>) {
           <h2>跟踪诊断</h2>
           <button>关闭</button>
         </form>
-        {open && <Report metrics={metrics} />}
+        {open && <Report metrics={metrics} pulling={pulling} />}
       </dialog>
     </>
   );

@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../../src/App';
-import { bilateralRaise } from '../../src/config';
+import { bilateralRaise, latPulldown } from '../../src/config';
+import { pullDemoFrame } from '../../src/pose/demo/pullSequence';
 import { createSessionRepository } from '../../src/storage';
 import type { PoseFrame } from '../../src/types';
 
@@ -81,6 +82,78 @@ function pose(push: PushFrame, left: number, right = left, rightWristVisibility 
 }
 
 const cycle = [0, 45, 90, 45, 0];
+
+function pull(push: PushFrame, from = 0, until = 6000) {
+  for (let t = from; t <= until; t += 150) push(pullDemoFrame(t).landmarks);
+}
+
+it('uses the pulldown coach, actual two-arm stages and a distinct persisted elbow report', async () => {
+  const push = await startSession('/session/lat-pulldown');
+  expect(screen.getByRole('img', { name: '左右肘屈角变化' })).toBeDefined();
+  expect(screen.getByText('计次目标 ≥ 78°')).toBeDefined();
+  expect(screen.queryByText('左肩角度')).toBeNull();
+  pull(push, 0, 3000);
+  expect(screen.getByText('到达下拉区')).toBeDefined();
+  expect(screen.getByText('00')).toBeDefined();
+  await click(/镜像开/);
+  pull(push, 3150);
+  expect(screen.getByText('01')).toBeDefined();
+  await click(/结束练习/);
+  await screen.findByRole('heading', { name: '双侧肘屈角时序' });
+  expect(screen.getByRole('img', { name: '左右肘屈角随时间变化' })).toBeDefined();
+  expect(screen.getByRole('link', { name: '再练一次' }).getAttribute('href')).toBe('/session/lat-pulldown');
+  expect(screen.getByRole('link', { name: '实时练习' }).getAttribute('href')).toBe('/session/lat-pulldown');
+  const [record] = await createSessionRepository().list();
+  expect(record.exerciseId).toBe(latPulldown.id);
+  expect(record.analysis?.metric).toBe('elbow-flexion');
+  expect(record.analysis?.angleTarget).toEqual({ degrees: 78, source: 'counting' });
+  expect(record.analysis?.statistics.evaluable).toBe(1);
+  expect(record.analysis?.repetitions[0].targetLagMs).toBe(0);
+  expect(record.analysis?.repetitions[0].wristDrop?.[0]).toBeGreaterThan(1);
+  expect(record.validRepCount).toBe(1);
+  cleanup();
+  render(<MemoryRouter initialEntries={['/report/' + record.id]}><App /></MemoryRouter>);
+  expect(await screen.findByText(/已完成 1 次高位下拉/)).toBeDefined();
+  expect(screen.queryByText(/肩角/)).toBeNull();
+});
+
+it('asks for the lost wrist, hides unreliable angles and never counts the interrupted pulldown', async () => {
+  const push = await startSession('/session/lat-pulldown');
+  pull(push, 0, 2700);
+  const obscured = pullDemoFrame(2850).landmarks;
+  obscured[15].visibility = .1;
+  for (let i = 0; i < 6; i++) push(obscured);
+  expect(screen.getByRole('status').textContent).toContain('左手腕');
+  expect(screen.getByText('左肘屈角').parentElement!.textContent).toContain('—');
+  pull(push, 3750);
+  expect(screen.getByText('00')).toBeDefined();
+  pull(push);
+  expect(screen.getByText('01')).toBeDefined();
+  await click(/结束练习/);
+  expect(await screen.findByText(/另有 1 轮未计数/)).toBeDefined();
+  const [record] = await createSessionRepository().list();
+  expect(record.unevaluableRepCount).toBe(1);
+  expect(record.analysis?.statistics.incomplete).toBe(1);
+});
+
+it('retains completed pulldowns on pause and cannot splice two halves across a restart', async () => {
+  const push = await startSession('/session/lat-pulldown');
+  pull(push);
+  pull(push, 0, 3000);
+  await click(/暂停/);
+  await click(/继续练习/);
+  await screen.findByRole('button', { name: /暂停/ });
+  pull(push, 3150);
+  expect(screen.getByText('01')).toBeDefined();
+  pull(push);
+  expect(screen.getByText('02')).toBeDefined();
+  await click(/结束练习/);
+  await screen.findByText(/已完成 2 次高位下拉/);
+  const [record] = await createSessionRepository().list();
+  expect(record.unevaluableRepCount).toBe(1);
+  expect(record.analysis?.repetitions.map(r => r.completed)).toEqual([true, false, true]);
+});
+
 
 function completeRaise(push: PushFrame) {
   for (const degrees of cycle) pose(push, degrees);

@@ -22,8 +22,13 @@ function span(value: unknown): value is QualitySpan {
     value.startMs >= 0 && value.endMs > value.startMs && [...qualities, 'gap'].includes(String(value.quality));
 }
 
+const nonNegativeOrNull = (value: unknown) => value === null || (finite(value) && value >= 0);
 function repetition(value: unknown): value is Repetition {
-  return record(value) && finite(value.id) && finite(value.number) && finite(value.startMs) && finite(value.endMs) &&
+  return record(value) &&
+    (value.wristDrop === undefined || (Array.isArray(value.wristDrop) &&
+      value.wristDrop.length === 2 && value.wristDrop.every(nonNegativeOrNull))) &&
+    (value.targetLagMs === undefined || nonNegativeOrNull(value.targetLagMs)) &&
+    finite(value.id) && finite(value.number) && finite(value.startMs) && finite(value.endMs) &&
     value.startMs >= 0 && value.endMs >= value.startMs && typeof value.completed === 'boolean' &&
     typeof value.evaluable === 'boolean' && typeof value.completePhases === 'boolean' &&
     typeof value.hasUnavailableIntervals === 'boolean' &&
@@ -35,6 +40,7 @@ function repetition(value: unknown): value is Repetition {
 
 export function restoreAnalysis(value: unknown): SessionAnalysis | undefined {
   if (!record(value) || value.version !== 1 || !record(value.frames) ||
+    (value.metric !== undefined && value.metric !== 'shoulder-abduction' && value.metric !== 'elbow-flexion') ||
     !Array.isArray(value.samples) || !value.samples.every(sample) ||
     !Array.isArray(value.spans) || !value.spans.every(span) ||
     !Array.isArray(value.repetitions) || !value.repetitions.every(repetition)) return undefined;
@@ -45,6 +51,7 @@ export function restoreAnalysis(value: unknown): SessionAnalysis | undefined {
     ![reliable, limited, invalid].every(count => Number.isSafeInteger(count) && count >= 0)) return undefined;
   return {
     version: 1, samples, spans, repetitions,
+    ...(value.metric === 'elbow-flexion' ? { metric: value.metric } : {}),
     frames: { reliable, limited, invalid }, statistics: summarize(repetitions),
     ...(isAngleTarget(value.angleTarget) ? { angleTarget: value.angleTarget } : {}),
   };

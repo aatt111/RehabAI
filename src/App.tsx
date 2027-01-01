@@ -1,5 +1,6 @@
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
-import { practicePath } from './config';
+import { useState } from 'react';
+import { Link, NavLink, Route, Routes, useMatch } from 'react-router-dom';
+import { practicePath, sessionExercise, sessionPath } from './config';
 import HomePage from './pages/HomePage';
 import ExercisePage from './pages/ExercisePage';
 import SessionPage from './pages/SessionPage';
@@ -15,13 +16,18 @@ const navigation = [
 ];
 
 export default function App() {
+  // Keep the last selected exercise in this app instance only.
+  const session = useMatch('/session/:exerciseId');
+  const active = sessionExercise(session?.params.exerciseId);
+  const [lastPractice, setLastPractice] = useState(practicePath);
+  if (active && sessionPath(active.id) !== lastPractice) setLastPractice(sessionPath(active.id));
   return <div className="app-shell">
     <header className="site-header">
       <Link className="brand" to="/">RehabAI <small>居家练习</small></Link>
       <span className="header-note">视觉动作辅助 · 工程演示版</span>
     </header>
     <nav className="main-nav" aria-label="主导航">
-      {navigation.map(item => <NavLink key={item.to} to={item.to} end={item.end}>
+      {navigation.map(item => <NavLink key={item.to} to={item.to === practicePath ? lastPractice : item.to} end={item.end}>
         <span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
       </NavLink>)}
     </nav>

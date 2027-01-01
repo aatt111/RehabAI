@@ -3,7 +3,8 @@ import { armsDown, framing, tightSpace, wristIssues, type Framing } from '../pos
 import { createRaiseQuality, discontinuity } from '../reliability/raise';
 import type { PoseFrame } from '../types';
 
-export type Tracking = 'TRACKING' | 'DEGRADED' | 'TEMPORARILY_LOST' | 'RECOVERING' | 'LOST';
+import type { Tracking } from './tracking';
+export type { Tracking } from './tracking';
 const timeouts = { gap: 500, core: 800, absent: 300, prompt: 180, stance: 280 };
 const empty: BilateralResult = {
   stage: 'unknown',

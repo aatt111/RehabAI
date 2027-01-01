@@ -1,4 +1,4 @@
-import type { MotionStage, ReliabilityResult } from '../types';
+import type { AngleMetric, MotionStage, ReliabilityResult } from '../types';
 
 export type Quality = ReliabilityResult['status'];
 export type AnglePair = [left: number | null, right: number | null];
@@ -24,6 +24,9 @@ export interface QualitySpan {
 }
 
 export interface Repetition {
+  /** Pulldown only. Projected wrist travel uses the shoulder span as unit. */
+  wristDrop?: AnglePair;
+  targetLagMs?: number | null;
   id: number;
   number: number;
   startMs: number;
@@ -72,6 +75,7 @@ export interface GroupStatistics {
 
 export interface SessionAnalysis {
   version: 1;
+  metric?: AngleMetric;
   angleTarget?: AngleTarget;
   samples: AngleSample[];
   spans: QualitySpan[];

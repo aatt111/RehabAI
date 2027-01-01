@@ -22,7 +22,9 @@ export interface SessionSummary {
   reliableFrameRatio: number | null; source: 'live' | 'demo';
   analysis?: SessionAnalysis;
 }
+export type AngleMetric = 'shoulder-abduction' | 'elbow-flexion';
 export interface ExerciseConfig {
+  metric?: AngleMetric;
   id: string; name: string; description: string;
   requiredLandmarkIndices: number[]; reviewStatus: 'pending' | 'reviewed';
   guidanceTargetDeg?: number;

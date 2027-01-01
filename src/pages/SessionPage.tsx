@@ -1,18 +1,25 @@
-import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraGuide from '../components/CameraGuide';
-import { bilateralRaise, exercises, legacyArmId } from '../config';
-import { raiseCountEntryDeg, raiseCountExitDeg, raiseReadyMaxDeg } from '../motion';
+import { sessionExercise } from '../config';
+import { profileFor } from '../config/profiles';
+import { profiles } from '../pose/anatomy/muscleDynamics';
+import { PullFigure } from '../pose/demo/PullFigure';
+import { BackView } from '../pose/demo/BackView';
+import { PullDemoButton } from '../pose/demo/PullDemo';
+import PullPreview from '../pose/demo/PullPreview';
 import RaiseDemoButton from '../pose/demo/RaiseDemoButton';
 import { usePracticeSession } from '../session/usePracticeSession';
 import { targetName } from '../analysis/angleTarget';
-import { lifecyclePrompt, phaseLabels } from '../coaching/live';
+import { lifecyclePrompt } from '../coaching/live';
 import type { ExerciseConfig } from '../types';
 import { CaptureSettings, CaptureDiagnostics } from './CaptureTools';
 import './session.css';
 import { preset } from '../pose/anatomy/geometry';
 import { Layers, Analysis } from '../pose/anatomy/Controls';
-import SampleView, { type DemoReading } from '../pose/anatomy/SampleView';
+import type { DemoReading } from '../pose/anatomy/SampleView';
+
+const SampleView = lazy(() => import('../pose/anatomy/SampleView'));
 
 function degrees(value?: number | null) {
   return value == null ? '—' : Math.round(value) + '°';
@@ -24,12 +31,19 @@ function clock(seconds: number) {
 
 function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const navigate = useNavigate();
+  const profile = profileFor(exercise);
+  const pulling = profile.demo === 'pulldown';
+  const phaseLabels = profile.labels;
+  const Preview = pulling ? PullPreview : SampleView;
+  const DemoButton = pulling ? PullDemoButton : RaiseDemoButton;
   const [plannedReps, setPlannedReps] = useState('');
   const parsedGoal = Number(plannedReps);
   const targetCount = Number.isInteger(parsedGoal) && parsedGoal >= 1 && parsedGoal <= 999 ? parsedGoal : undefined;
   const [mirror, setMirror] = useState(true);
   const details = useRef<HTMLDialogElement>(null);
-  const [settings, setSettings] = useState(() => preset(4));
+  const [settings, setSettings] = useState(() => pulling
+    ? { ...preset(4), style: { ...profiles.下拉重点, dynamic: true } }
+    : preset(4));
   const [sample, setSample] = useState(false);
   const [demo, setDemo] = useState<DemoReading | null>(null);
   const view = useRef({ settings, mirror });
@@ -55,15 +69,18 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const running = mode === 'running';
   const idle = mode === 'idle' && !sample;
   const active = running || sample;
-  const focus =
+  const focus = pulling ? '肌群示意 · 高位下拉' :
     settings.regions.cap && settings.style.shoulder > 0 ? '目标肌群示意 · 三角肌中束' : '上肢肌群示意';
   const clean = !settings.angles && !settings.trail && !settings.bones && !settings.muscles && !settings.deep;
   const visual = sample ? demo?.visual : reading?.visual;
+  const elbowFlexion = sample ? visual?.elbow.map(v => v == null ? null : 180 - v)
+    : [motion?.leftAngleDeg ?? null, motion?.rightAngleDeg ?? null];
+  const levels = (elbowFlexion ?? [null, null]).map(a => a == null ? null : Math.min(1, Math.max(0, (a - 20) / 100)));
   const saving = mode === 'saving';
   const angleFeedback = running && !sample ? reading?.angleFeedback : undefined;
   const reference = targetName(session.angleTarget);
   const coach = (running && !sample ? session.liveCoach : undefined)
-    ?? lifecyclePrompt(sample ? (demo ? 'sample' : 'sample-loading') : mode, sample ? undefined : session.notice);
+    ?? lifecyclePrompt(sample ? (demo ? 'sample' : 'sample-loading') : mode, sample ? undefined : session.notice, profile.coach.messages);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -88,7 +105,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   const phase = sample
     ? phaseLabels[demo?.stage ?? 'unknown']
     : guide
-      ? '站位检查'
+      ? (pulling ? (reading?.trial ? '试拉中' : '取景检查') : '站位检查')
       : held
         ? '等待看清'
         : lost
@@ -114,16 +131,16 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
   }
 
   return (
-    <section className="practice studio" data-mode={sample ? 'sample' : mode}>
+    <section className="practice studio" data-exercise={exercise.id} data-mode={sample ? 'sample' : mode}>
       <div className="practice-header">
         <button className="practice-back" aria-label="返回练习项目" disabled={saving} onClick={leave}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <h1>{exercise.name}</h1>
+        <h1>{pulling ? <><span className="pull-prefix">坐姿器械颈前</span>高位下拉</> : exercise.name}</h1>
         {idle && <CaptureSettings {...session} />}
-        {!sample && <CaptureDiagnostics metrics={session.metrics} />}
+        {!sample && <CaptureDiagnostics metrics={session.metrics} pulling={pulling} />}
         {active && clean && !reading?.trial && (
           <button className="practice-mirror" aria-pressed={mirror} onClick={() => setMirror(!mirror)}>
             镜像{mirror ? '开' : '关'}
@@ -142,17 +159,19 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
         <div className={`practice-view${mirror ? ' mirrored' : ''}`}>
           <video ref={videoRef} playsInline muted aria-label="摄像头实时画面" />
           <canvas ref={canvasRef} aria-label="人体骨架叠加层" />
-          {sample && <SampleView report={setDemo} view={view} />}
+          {sample && <Suspense fallback={<div className="practice-cover">载入示意图…</div>}><Preview report={setDemo} view={view} /></Suspense>}
           {!active && (
             <div className="practice-cover">
               {idle ? (
-                <CameraGuide />
+                pulling ? <PullFigure depth={0} joints /> : <CameraGuide />
               ) : (
                 <strong>{paused ? '练习已暂停' : opening ? '正在开启摄像头…' : '正在保存…'}</strong>
               )}
             </div>
           )}
-          {running && guide && !reading.hasSegments && !clean && (
+          {pulling && active && settings.muscles && settings.regions.girdle && levels.some(v => v !== null) &&
+            <BackView levels={levels} />}
+          {running && !pulling && guide && !reading.hasSegments && !clean && (
             <div
               className="framing-guide"
               style={{ '--ratio': reading.aspect } as CSSProperties}
@@ -171,7 +190,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                   : reading?.hasSegments && (held || reliability?.status === 'invalid')
                     ? '局部追踪'
                     : guide
-                      ? '站位检查'
+                      ? (pulling ? (reading?.trial ? '试拉中' : '取景检查') : '站位检查')
                       : held
                         ? '调整识别'
                         : reading?.state === 'DEGRADED'
@@ -180,7 +199,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             </span>
             {guide && reading?.trial && (
               <button className="practice-mirror" onClick={session.skipTrial}>
-                跳过试抬
+                {pulling ? '跳过试拉' : '跳过试抬'}
               </button>
             )}
             <button className="practice-mirror" aria-pressed={mirror} onClick={() => setMirror(!mirror)}>
@@ -191,21 +210,21 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             </button>
           </div>
           <span className="practice-arm" hidden={active && clean}>
-            {idle || guide ? <span className="turn-phone">建议横放手机 · </span> : null}
+            {!pulling && (idle || guide) ? <span className="turn-phone">建议横放手机 · </span> : null}
             {sample
               ? settings.muscles
                 ? focus
-                : 'V6.1 · 非摄像头'
+                : '模拟演示 · 非摄像头'
               : active && settings.muscles
                 ? reading && !reading.hasMask
                   ? '等待人体轮廓'
                   : focus
                 : active
                   ? '上肢追踪'
-                  : '双臂自然下垂'}
+                  : profile.start}
           </span>
         </div>
-        <Layers settings={settings} set={setSettings} />
+        <Layers pulling={pulling} settings={settings} set={setSettings} />
       </div>
 
       <div className="practice-panel">
@@ -250,17 +269,17 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                 <dd>{phase}</dd>
               </div>
               <div>
-                <dt>左肩角度</dt>
-                <dd>{degrees(sample ? visual?.shoulder[0] : angleFeedback?.angles[0])}</dd>
+                <dt>左{profile.joint}</dt>
+                <dd>{degrees(pulling && sample ? elbowFlexion?.[0] : sample ? visual?.shoulder[0] : angleFeedback?.angles[0])}</dd>
                 <dd className="practice-angle-delta" aria-hidden={!angleFeedback?.remaining}>
-                  {angleFeedback?.remaining && (angleFeedback.remaining[0] ? `还差 ${angleFeedback.remaining[0]}°` : '已达到')}
+                  {angleFeedback?.remaining && (angleFeedback.remaining[0] ? `还差 ${angleFeedback.remaining[0]}°` : pulling ? '角度已到' : '已达到')}
                 </dd>
               </div>
               <div>
-                <dt>右肩角度</dt>
-                <dd>{degrees(sample ? visual?.shoulder[1] : angleFeedback?.angles[1])}</dd>
+                <dt>右{profile.joint}</dt>
+                <dd>{degrees(pulling && sample ? elbowFlexion?.[1] : sample ? visual?.shoulder[1] : angleFeedback?.angles[1])}</dd>
                 <dd className="practice-angle-delta" aria-hidden={!angleFeedback?.remaining}>
-                  {angleFeedback?.remaining && (angleFeedback.remaining[1] ? `还差 ${angleFeedback.remaining[1]}°` : '已达到')}
+                  {angleFeedback?.remaining && (angleFeedback.remaining[1] ? `还差 ${angleFeedback.remaining[1]}°` : pulling ? '角度已到' : '已达到')}
                 </dd>
               </div>
             </dl>
@@ -269,13 +288,13 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
             {angleFeedback?.remaining && `${reference}${session.angleTarget.source === 'counting' ? '下限' : ''} ${session.angleTarget.degrees}°`}
           </p>}
 
-          {active && <Analysis visual={visual} graph={settings.graph} mirror={mirror} countingZones={running && !sample ? {
-            target: raiseCountEntryDeg, descent: raiseCountExitDeg, ready: reading?.readyMaxDeg ?? raiseReadyMaxDeg,
+          {active && <Analysis pulling={pulling} visual={visual} graph={settings.graph} mirror={mirror} countingZones={running && !sample ? {
+            ...profile.zones, ready: reading?.readyMaxDeg ?? profile.zones.ready,
           } : undefined} />}
           {idle && (
             <div className="studio-tip">
-              <strong>三角肌中束</strong>
-              <p>肩、肘和髋入画后可开始计数。角度来自二维投影，肌群颜色仅供示意。</p>
+              <strong>{profile.muscle}</strong>
+              <p>{profile.tip}</p>
               <button
                 className="try-visual"
                 onClick={() => {
@@ -302,7 +321,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
                 开启摄像头并开始
               </button>
             )}
-            {idle && exercise.id === bilateralRaise.id && <RaiseDemoButton onCapture={start} />}
+            {idle && <DemoButton onCapture={start} />}
             {sample && (
               <>
                 <button
@@ -355,8 +374,8 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
 
       <dialog ref={details} className="practice-details" aria-labelledby="practice-title">
         <h2 id="practice-title">识别与计数</h2>
-        <p>{exercise.description}最高点无需保持。只抬一侧或左右轮流抬不计数。</p>
-        <p>左右按你自己的身体区分，镜像只影响画面。尽量让肩、肘、腕和髋都入画。</p>
+        <p>{exercise.description}{pulling ? '无需特意停留，单侧或交替下拉不计次。' : '最高点无需保持。只抬一侧或左右轮流抬不计数。'}</p>
+        <p>左右按你自己的身体区分，镜像只影响画面。{profile.framing}</p>
         <p>短暂不同步时请继续。若长时间不同步或缺少关键阶段，本轮不计，已完成次数保留。</p>
         {observations && observations.length > 0 && (
           <section>
@@ -368,7 +387,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
           </section>
         )}
         <p>
-          肩角计数依据双肩、肘、髋。手腕不清晰时仍可记录完整抬放，手腕细节暂不可用。短时丢点会先暂存进度。
+          {profile.details}
         </p>
         <p>识别参数待验证，计数和画面位置仅供参考，无法判断动作是否标准。</p>
         <form method="dialog">
@@ -381,8 +400,7 @@ function Practice({ exercise }: { exercise: ExerciseConfig }) {
 
 export default function SessionPage() {
   const { exerciseId } = useParams();
-  const exercise =
-    exerciseId === legacyArmId ? bilateralRaise : exercises.find((item) => item.id === exerciseId);
+  const exercise = sessionExercise(exerciseId);
   if (!exercise)
     return (
       <section className="panel">
