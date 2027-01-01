@@ -264,13 +264,21 @@ export function usePracticeSession(
             if (motion.valid && sample.state !== 'LOST') stats.hasMotionData = true;
             if (sample.cancelled) stats.interrupted++;
             stats.count = previousCount + motion.repCount;
-            stats.recorder.push(frame.timestampMs, motion, reliability.status, stats.count, sample.cancelled);
+            stats.recorder.push(frame.timestampMs, motion, reliability.status, stats.count, sample.cancelled,
+              sample.cancelled || (!frame.landmarks.length ? '未检测到人体关键点' : sample.suppressWrist.some(Boolean)
+                ? (sample.suppressWrist.every(Boolean) ? '双侧' : sample.suppressWrist[0] ? '左' : '右') + '手腕不清晰'
+                : sample.angleQuality.reasons[0] || reliability.reasons[0]));
           } else if (sample.guide === 'steady' && !sample.trial) {
             stats.recorder.prime(frame.timestampMs, motion, reliability.status);
           }
           // Only the visual path accepts partial evidence. The tracker above sees the original frame.
           const hidden = [15, 16].filter((_, i) => sample.suppressWrist[i]);
           const { settings, mirror } = view.current;
+          const side = motion.waitingFor === 'left' ? 0 : motion.waitingFor === 'right' ? 1 : undefined;
+          const focus = sample.hint.match(/([左右])(手腕|肘)/);
+          const highlight = !motion.valid ? undefined : focus
+            ? (sample.hint.includes('手腕') ? 15 : 13) + Number(focus[1] === '右')
+            : side === undefined ? undefined : 13 + side;
           const visual = overlay.draw(
             frame,
             display(frame, hidden),
@@ -280,7 +288,8 @@ export function usePracticeSession(
             motion.stage,
             motion.repCount,
             canvas.parentElement,
-            pulling ? [motion.leftAngleDeg, motion.rightAngleDeg] : undefined,
+            motion.valid ? [motion.leftAngleDeg, motion.rightAngleDeg] : [null, null],
+            highlight,
           );
           const hasMask = matte.current(now);
           const hasSegments = visual.layers.segments > 0;

@@ -49,7 +49,14 @@ export function restoreAnalysis(value: unknown): SessionAnalysis | undefined {
   const { reliable, limited, invalid } = value.frames;
   if (!finite(reliable) || !finite(limited) || !finite(invalid) ||
     ![reliable, limited, invalid].every(count => Number.isSafeInteger(count) && count >= 0)) return undefined;
+  const e = value.evidence;
+  const total = reliable + limited + invalid;
+  const count = (n: unknown) => finite(n) && Number.isSafeInteger(n) && n >= 0 && n <= total;
+  const valid = record(e) && count(e.angleFrames) && count(e.interruptions) && count(e.recoveries) &&
+    Number(e.recoveries) <= Number(e.interruptions) &&
+    Array.isArray(e.issues) && e.issues.every(row => Array.isArray(row) && typeof row[0] === 'string' && row[0].length <= 128 && count(row[1]));
   return {
+    ...(valid ? { evidence: e as SessionAnalysis['evidence'] } : {}),
     version: 1, samples, spans, repetitions,
     ...(value.metric === 'elbow-flexion' ? { metric: value.metric } : {}),
     frames: { reliable, limited, invalid }, statistics: summarize(repetitions),

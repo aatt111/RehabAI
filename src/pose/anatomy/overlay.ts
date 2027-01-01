@@ -139,10 +139,15 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
     reps: number,
     box = canvas.parentElement,
     measured?: (number | null)[],
+    highlight?: number,
   ) {
     const t = raw.timestampMs;
     const p = project(display, hidden);
     const reading = observe(p);
+    if (!pulling && measured) {
+      reading.shoulder = measured;
+      reading.difference = measured[0] == null || measured[1] == null ? null : Math.abs(measured[0]-measured[1]);
+    }
     const plot = pulling ? measured ?? reading.elbow.map(angle => angle === null ? null : 180 - angle) : reading.shoulder;
     if (pulling) {
       reading.difference = plot[0] == null || plot[1] == null ? null : Math.abs(plot[0] - plot[1]);
@@ -250,6 +255,14 @@ export function createOverlay(canvas: HTMLCanvasElement, matte?: Matte, source?:
           numbers(c, where, Math.round(elbowLabel) + '°', sides[i], font, mirror);
         }
       }
+    const joint = highlight === undefined ? undefined : p[highlight];
+    if (joint && settings.bones) {
+      c.beginPath();
+      c.arc(joint.x, joint.y, u * 1.1, 0, 2 * Math.PI);
+      c.strokeStyle = '#ffcf56';
+      c.lineWidth = u * .23;
+      c.stroke();
+    }
     c.restore();
     return { ...data, layers };
   }

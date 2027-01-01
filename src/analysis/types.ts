@@ -75,6 +75,7 @@ export interface GroupStatistics {
 
 export interface SessionAnalysis {
   version: 1;
+  evidence?: { angleFrames: number; interruptions: number; recoveries: number; issues: [string, number][] };
   metric?: AngleMetric;
   angleTarget?: AngleTarget;
   samples: AngleSample[];

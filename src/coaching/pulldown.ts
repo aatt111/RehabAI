@@ -41,7 +41,7 @@ export function pullTrackingPrompt(frame: CoachFrame): CoachPrompt | undefined {
     return { id: 'position-' + guide, text: hint || placement[guide]!, priority: 0, urgent: state === 'LOST' };
   }
   if (state === 'LOST' || state === 'TEMPORARILY_LOST')
-    return { id: 'lost', text: state === 'LOST' ? '识别中断，请回到上方起点。' : '暂时看不清，计数暂停。', priority: 0, urgent: true };
+    return { id: 'lost', text: hint || (state === 'LOST' ? '识别中断，请回到上方起点。' : '暂时看不清，计数暂停。'), priority: 0, urgent: true };
 }
 
 export function pullExercisePrompt({ motion, guide, hint }: CoachFrame): CoachPrompt {

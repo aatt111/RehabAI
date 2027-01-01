@@ -63,6 +63,9 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
   const spans: QualitySpan[] = [];
   const repetitions: Repetition[] = [];
   const frames = { reliable: 0, limited: 0, invalid: 0 };
+  const issues = new Map<string, number>();
+  let angleFrames = 0, interruptions = 0, recoveries = 0;
+  let interrupted = false;
   let run = 0;
   let timeOrigin: number | undefined;
   let offset = 0;
@@ -98,6 +101,10 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
       return data.total > 0 && data.observed / data.total >= recording.minimumCoverage ? data.total : null;
     });
     if (completePhases && durations.some(value => value === null)) reasons.add('部分阶段角度覆盖不足');
+    const labels = pulling ? ['下拉', '下拉区', '还原'] : ['抬起', '到顶', '放下'];
+    durations.forEach((duration, i) => {
+      if (duration === null) reasons.add(labels[i] + (timing[phases[i]].total ? '阶段覆盖不足' : '阶段缺失'));
+    });
     function velocity(phase: Phase): AnglePair {
       const data = timing[phase];
       return data.observed && data.observed / data.total >= recording.minimumCoverage
@@ -117,6 +124,7 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
       reliableRatio: total > 0 ? active.reliable / total : null, angleCoverage, completePhases,
       hasUnavailableIntervals: active.observed < total,
     });
+    interrupted = false;
     active = undefined;
   }
 
@@ -155,7 +163,7 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
     rest.push({ timeMs: timestampMs, angles });
   }
 
-  function push(timestampMs: number, motion: Observation, quality: Quality, count: number, cancelled = '') {
+  function push(timestampMs: number, motion: Observation, quality: Quality, count: number, cancelled = '', issue = '') {
     if (!Number.isFinite(timestampMs) || timestampMs < 0) return;
     timeOrigin ??= timestampMs;
     const timeMs = offset + timestampMs - timeOrigin;
@@ -166,6 +174,17 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
     const angles: AnglePair = motion.valid && validPair([motion.leftAngleDeg, motion.rightAngleDeg])
       ? [motion.leftAngleDeg, motion.rightAngleDeg] : [null, null];
     frames[quality]++;
+    if (validPair(angles)) angleFrames++;
+    if (issue) issues.set(issue, (issues.get(issue) ?? 0) + 1);
+    if (active && (gap || !validPair(angles)) && !interrupted) {
+      interruptions++;
+      interrupted = true;
+    }
+    if (interrupted && (cancelled || gap || !isPhase(motion.stage))) interrupted = false;
+    if (interrupted && validPair(angles)) {
+      recoveries++;
+      interrupted = false;
+    }
     if (gap || (before && validPair(before.angles) !== validPair(angles))) run++;
     if (gap || cancelled || (motion.stage === 'ready' && !validPair(angles))) clearRest();
     const sample: AngleSample = {
@@ -229,6 +248,7 @@ export function createSessionRecorder(metric: AngleMetric = 'shoulder-abduction'
     return {
       version: 1, ...(pulling ? { metric } : {}), samples: samples.length > recording.plotBudget ? compact(samples, plotWidth) : samples.slice(),
       spans: spans.map(item => ({ ...item })), repetitions: repetitions.slice(), frames: { ...frames },
+      evidence: { angleFrames, interruptions, recoveries, issues: [...issues].sort((a,b) => b[1]-a[1]) },
       statistics: summarize(repetitions),
     };
   }

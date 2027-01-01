@@ -1,3 +1,4 @@
+import { createViewpointCheck } from '../reliability/viewpoint';
 import { createAngleCalculator, createBilateralAnalyzer, raiseCountEntryDeg, raiseReadyMaxDeg, type BilateralResult } from '../motion';
 import { armsDown, framing, tightSpace, wristIssues, type Framing } from '../pose/framing';
 import { createRaiseQuality, discontinuity } from '../reliability/raise';
@@ -18,6 +19,7 @@ const empty: BilateralResult = {
 };
 
 export function createPracticeTracker(required: readonly number[], trial = false) {
+  const viewpoint = createViewpointCheck();
   const evaluate = createRaiseQuality(required);
   const options = { maxGapMs: timeouts.core, timed: true, smoothingWindow: 1 };
   let analyzer = createBilateralAnalyzer(options);
@@ -154,6 +156,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
       if (rest && (guide === 'steady' || calibrated) && !trial) {
         motion = analyzer.update(frame, angleQuality);
         previous = frame;
+        viewpoint(frame, true);
       } else {
         motion = analyzer.update(null, angleQuality);
         previous = undefined;
@@ -172,7 +175,12 @@ export function createPracticeTracker(required: readonly number[], trial = false
       const inward =
         validCore &&
         angles.some((a, i) => a! >= 35 && (p[11 + i].x - p[12 - i].x) * (p[13 + i].x - p[11 + i].x) < 0);
-      if (inward) hold('上臂方向与侧平举不符');
+      const shifted = validCore && viewpoint(frame, rest && !inCycle);
+      if (shifted) {
+        angleQuality.status = 'limited';
+        angleQuality.reasons.push('肩线与起点差异过大');
+        hold('肩线与起点差异过大');
+      } else if (inward) hold('上臂方向与侧平举不符');
       else if (!validCore) {
         hold(angleQuality.reasons[0] ?? '肩角无法计算');
       } else {
@@ -242,6 +250,7 @@ export function createPracticeTracker(required: readonly number[], trial = false
       else if (t < recoveredUntil) hint = '识别已恢复，请继续';
       else if (t < readyUntil && motion.stage === 'ready' && !held) hint = readyHint;
     }
+    if (held && angleQuality.reasons.includes('肩线与起点差异过大')) hint = '肩线变化较大，计数暂停，请检查正面机位。';
     const hidden = held || !validCore;
     return {
       reliability,

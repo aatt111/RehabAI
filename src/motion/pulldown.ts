@@ -64,6 +64,7 @@ export function createPulldownAnalyzer(options: Partial<typeof pullConfig> = {})
   let count = 0;
   let previousTime: number | undefined;
   let lastGood: number | undefined;
+  let recovering = false;
   let filtered: Arms | undefined;
   let anchor: Arms | undefined;
   let candidate: { next: MotionStage; since: number; frames: number } | undefined;
@@ -86,7 +87,7 @@ export function createPulldownAnalyzer(options: Partial<typeof pullConfig> = {})
     mismatchSince = undefined;
   }
 
-  function update(t: number, raw: Arms | null, quality: ReliabilityResult['status']) {
+  function update(t: number, raw: Arms | null, quality: ReliabilityResult['status'], severe = false) {
     let cancelled = '', hint = '', outOfSync = false;
     const dt = previousTime === undefined ? 0 : t - previousTime;
     const badClock = !Number.isFinite(t) || t < 0 || (previousTime !== undefined && dt <= 0);
@@ -105,24 +106,34 @@ export function createPulldownAnalyzer(options: Partial<typeof pullConfig> = {})
       stage = 'unknown';
       filtered = anchor = undefined;
       lastGood = undefined;
+      recovering = false;
       resetCycle();
       lastMessage = '';
     }
-    if (badClock || dt > c.gapMs || quality === 'invalid') {
-      lose(badClock || dt > c.gapMs ? '视频时间不连续' : '关键点丢失');
+    if (badClock || dt > c.gapMs || severe) {
+      lose(badClock || dt > c.gapMs ? '视频时间不连续' : '关键点位置或画面异常');
       return result();
     }
     if (!raw || quality !== 'reliable') {
       candidate = undefined;
+      recovering = true;
+      mismatchSince = undefined;
+      if (stage === 'raising') targetAt = [null, null];
       if (lastGood === undefined || t - lastGood > c.limitedMs) lose('连续画面受限');
       return result();
     }
-    if (lastGood !== undefined && t - lastGood > dt && (t - lastGood > c.limitedMs || filtered?.some((a, i) =>
+    if (lastGood !== undefined && recovering && (t - lastGood > c.limitedMs || filtered?.some((a, i) =>
       Math.abs(raw[i].flexion - a.flexion) > c.recoveryFlexion ||
-      Math.abs(raw[i].wristHeight - a.wristHeight) > c.recoveryHeight))) {
+      Math.abs(raw[i].wristHeight - a.wristHeight) > c.recoveryHeight ||
+      Math.abs(raw[i].elbowHeight - a.elbowHeight) > c.recoveryHeight ||
+      (stage === 'holding' && raw[i].flexion <= c.ready) ||
+      (stage === 'raising' && raw[i].flexion < a.flexion - c.releaseDeg) ||
+      (stage === 'returning' && raw[i].flexion > a.flexion + c.releaseDeg)))) {
       lose('遮挡前后姿态不连续');
       return result();
     }
+    if (recovering && waiting && lastGood !== undefined) waiting.since += t - lastGood;
+    recovering = false;
     lastGood = t;
     const arms = smooth(filtered, raw, 1 - Math.exp(-dt / c.smoothMs));
     filtered = arms;
@@ -199,6 +210,19 @@ export function createPulldownAnalyzer(options: Partial<typeof pullConfig> = {})
         ? (heightDiff > 0 ? '左' : '右') + '肘在画面里偏高，请留意两侧节奏。' : '左右屈肘幅度有差异，请留意两侧节奏。';
     } else mismatchSince = undefined;
 
+    if (stage === 'raising' && !next) {
+      const i = bottom[0] || (!bottom[1] && arms[0].flexion < c.target && arms[1].flexion >= c.target) ? 1 : 0;
+      const side = i ? '右' : '左';
+      const a = arms[i];
+      if (a.flexion >= c.target) {
+        hint = drop(i) < c.wristDrop || a.wristHeight > c.wristBottom
+          ? side + '肘角已到，尚未检测到足够的' + side + '手腕下移。'
+          : a.wristHeight - a.elbowHeight < c.minWristAboveElbow
+            ? side + '手腕与肘部的相对位置尚未满足计数条件。'
+            : side + '肘角已到，肘部位置尚未进入识别区。';
+      } else if (waiting) hint = (i ? '左' : '右') + '臂先到，' + side + '肘还未进入下拉区。';
+    }
+    if (next && stage === 'raising' && next === 'holding') hint = '双侧已到，正在确认下拉区。';
     if (!next) candidate = undefined;
     else {
       if (candidate?.next !== next) candidate = { next, since: t, frames: 1 };
@@ -240,11 +264,12 @@ export function createPulldownAnalyzer(options: Partial<typeof pullConfig> = {})
           anchor = arms;
         }
         stage = next;
+        hint = '';
         candidate = undefined;
       }
     }
     if (t < messageUntil && !hint) hint = lastMessage;
-    return result(raw, { wristDrop: [drop(0), drop(1)], targetLagMs });
+    return result(arms, { wristDrop: [drop(0), drop(1)], targetLagMs });
   }
   return { update };
 }

@@ -422,3 +422,16 @@ it('stops and releases the active camera when leaving the practice page', async 
   for (const id of sessionIds) expect(clear).toHaveBeenCalledWith(id);
   expect(await createSessionRepository().list()).toEqual([]);
 });
+
+it('defaults to compact on mobile and switches views without restarting the camera', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches:true}));
+  const push = await startSession();
+  pose(push, 10);
+  expect(screen.queryByText('左肩角度')).toBeNull();
+  expect(screen.getByRole('button', {name: /结束练习/})).toBeDefined();
+  await click(/专业分析/);
+  expect(screen.getByText('左肩角度')).toBeDefined();
+  await click(/简洁练习/);
+  expect(screen.queryByText('左肩角度')).toBeNull();
+  expect(screen.getByRole('button', {name: /暂停/})).toBeDefined();
+});

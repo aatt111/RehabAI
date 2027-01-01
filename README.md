@@ -79,3 +79,7 @@ npm run build
 技术栈实际版本以 package.json / package-lock.json 为准。后续按任务安装 MediaPipe Pose Landmarker、Recharts；localStorage 和摄像头 API 为浏览器内置能力。本次不提前安装后续依赖。
 
 架构见 docs/architecture.md；接口约定见 docs/interfaces.md；范围及十天计划见 docs/v1-scope.md；实际验收见 docs/validation.md。
+
+## 本地练习改进
+
+窄屏或粗指针设备进入练习默认简洁模式，可在数字教练栏切换专业分析。浏览器支持时可选语音提示。详见[可信评价、算法来源、模拟对比与真人验收](docs/practice-review.md)。

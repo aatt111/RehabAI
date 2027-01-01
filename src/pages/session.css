@@ -275,3 +275,24 @@
   .practice-values > :nth-child(n+3) dd {font-size:17px}
   .practice-quality, .practice-mirror, .practice-arm {font-size:12px; padding:5px 9px;}
 }
+
+.practice.studio .practice-coach-heading button.mode-switch {
+  padding-inline: 10px;
+  color: var(--aqua);
+  margin-inline: 0;
+  font-weight: 700;
+  font-size: 14px;
+}
+.practice.studio[data-simple=true] .practice-values { display:grid; grid-template-columns: 1fr 1fr; padding: 3px; }
+.practice.studio[data-simple=true] .practice-values > div:nth-child(n+3),
+.practice.studio[data-simple=true] :is(.practice-angle-reference,.motion-title,.practice-arm,.practice-note) { display: none; }
+.practice.studio[data-simple=true] .practice-values > div:first-child dd { font-size: 2rem; line-height: 1.1; }
+.practice.studio[data-simple=true] .practice-values > div:nth-child(2) dd { font-size: 1.08rem; }
+.practice.studio[data-simple=true] .studio-stage { grid-template-rows: minmax(0,1fr); }
+@media (orientation: portrait) and (max-width:899px) {
+  .practice.studio[data-simple=true] .practice-panel { block-size: 265px; }
+  .practice.studio[data-simple=true] .practice-feedback { block-size: 108px; }
+}
+@media (max-height:470px) and (orientation:landscape) {
+  .practice.studio[data-simple=true] .practice-feedback { block-size: 105px; }
+}

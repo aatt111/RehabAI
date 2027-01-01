@@ -175,6 +175,23 @@ export function AnalysisReport({ data, duration, count }: { data: SessionAnalysi
         <p>{nextPractice}</p>
       </div>
     </section>
+    <section className="report-section analytics-section">
+      <h2>这组数据能分析到什么程度？</h2>
+      <p>完成 {count} 次，可分析 {s.evaluable} 次，完成但数据不足 {s.unevaluable} 次。另有 {s.incomplete} 段未完成。</p>
+      {data.evidence ? <>
+        <dl className="analytics-detail">
+          <div><dt>可靠画面</dt><dd>{percent(data.frames.reliable)}</dd></div>
+          <div><dt>双侧角度可用帧</dt><dd>{percent(data.evidence.angleFrames)}</dd></div>
+          <div><dt>动作中断</dt><dd>{data.evidence.interruptions} 次</dd></div>
+          <div><dt>原周期恢复</dt><dd>{data.evidence.recoveries} 次</dd></div>
+        </dl>
+        {data.evidence.issues.length > 0 && <p>最常记录的问题为{data.evidence.issues[0][0]}（{data.evidence.issues[0][1]} 帧）。</p>}
+        <p className="muted">两项比例按采样帧计算，均不表示准确率。{pulling ? '下拉需要双腕可见。' : '侧平举时手腕不清晰，肩角仍可能可用。'}单次分析还需起点可靠、阶段齐全，整次及各阶段的角度时间覆盖均至少 80%。</p>
+      </> : <p>旧记录未保存分层统计。</p>}
+      {s.incomplete > 0 && <details><summary>查看未计数原因</summary>
+        {data.repetitions.filter(r => !r.completed).map(r => <p key={r.id}>{sec(r.startMs)} · {r.reasons.join('、')}</p>)}
+      </details>}
+    </section>
     {pull && <section className="report-section analytics-section"><h2>高位下拉 · 双侧同步</h2>
       <dl className="analytics-detail">
         <div><dt>平均到达时间差</dt><dd>{number(pull.lag, ' ms')}</dd></div>
