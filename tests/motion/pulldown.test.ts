@@ -267,6 +267,25 @@ describe('two-arm pulldown cycle', () => {
     expect(report.statistics.evaluable).toBe(1);
   });
 
+  it('explains the wrist and elbow gates at adequate flexion', () => {
+    const { hold } = machine();
+    hold();
+    hold(mid);
+    expect(hold({ ...bottom, wristHeight: .95 }).hint).toContain('手腕下移');
+    expect(hold({ ...bottom, wristHeight: .5, elbowHeight: .2 }).hint).toContain('肘部位置');
+    expect(hold().motion.repCount).toBe(0);
+  });
+
+  it('keeps angle coverage and interruption counts after storage', () => {
+    const { report } = sequence(6000, 50, f => {
+      if (f.timestampMs === 2800) f.landmarks = [];
+    });
+    expect(report.evidence).toMatchObject({ interruptions: 1, recoveries: 1 });
+    expect(report.evidence!.angleFrames).toBeLessThan(report.samples.length);
+    expect(restoreAnalysis(JSON.parse(JSON.stringify(report)))?.evidence).toEqual(report.evidence);
+    expect(restoreAnalysis({ ...report, evidence: {angleFrames: -1} })?.evidence).toBeUndefined();
+  });
+
   it('gives visual cues for sustained asymmetry and a long return without instructing a raise', () => {
     const { hold } = machine();
     hold();
